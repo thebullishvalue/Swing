@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ---
 
+## [v2.4.1] - 2026-12-27
+### Changed
+- **Contributions lie down, one row a holding.** As columns, a book of thirty left each name too little width to read.
+- Gains and losses are at full colour from ±100%. One +600% winner had set the scale, and a holding down 90% was almost grey.
+- On the risk and return chart names no longer print over each other, and the hover names the holding.
+- The treemaps' hover gives value, gain and weight in words. It showed "271,200" alone.
+- Your cost, the Sharpe target and the market's beta are named in the heading. On the plot the line ran through the words.
+- The nine windows share a phone's row evenly, and the heatmap's months stand upright there.
+- **The family skill** has what this pass taught.
+
+### Fixed
+- Back leaves a page in one press. Each choice kept in the address had added a step.
+- **A figure is never cut in two.** On a 1280px laptop a long rupee amount dropped its last digit to a second line, and on
+  a phone its sign stood alone above it. The row now takes the size at which its longest figure fits.
+- A line never starts with a dot, and a plus or minus stays with its rupees.
+- Greek letters keep their case in headings: σ had become Σ, which means a sum.
+- A table one or two rows longer than its panel is shown whole, and an empty cell reads "—".
+
+---
+
 ## [v2.4.0] - 2026-12-27
 ### Changed
 - **Easier to read, in both appearances.** Text stands at 7:1 or more against what it sits on (it was 4.5:1).
