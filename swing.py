@@ -43,6 +43,7 @@ from ui.theme import (
     inject_css,
     ink,
     ink_muted,
+    text_scale,
     ink_subtle,
     panel_bg,
     progress_bar,
@@ -1127,10 +1128,10 @@ def _style_treemap(fig, *, height: int) -> None:
                     line=dict(color=panel_bg(), width=1)),
         # A drill-down breadcrumb, for a hierarchy exactly one level deep.
         pathbar=dict(visible=False),
-        # White on every tile: each fill is a saturated rose/slate/emerald, so
-        # one text colour clears contrast on all of them in BOTH appearances.
+        # The panel's own ground on every tile: Slate's fills are light and take dark
+        # type, Paper's are deep and take white. One colour clears 7:1 on all of them.
         # Inheriting the layout ink would put mid-grey type on a mid-grey tile.
-        textfont=dict(family="JetBrains Mono, monospace", size=11, color="#FFFFFF"),
+        textfont=dict(family="JetBrains Mono, monospace", size=12, color=panel_bg()),
         # Centred, not left-aligned. A tile is a block, and its label names the
         # whole block — hung on the left edge it reads as belonging to the
         # boundary it sits against rather than to the area it labels.
@@ -1660,7 +1661,7 @@ def _render_today(df: pd.DataFrame, metrics: dict) -> None:
         y=shown.index, x=shown['TODAY CHANGE'], orientation='h',
         marker_color=[chart_color("emerald") if v > 0 else chart_color("rose") for v in shown['TODAY CHANGE']],
         text=rupees, textposition='outside', cliponaxis=False,
-        textfont=dict(size=10, color=ink_muted(), family=CHART_FONT),
+        textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
         customdata=[[a, _stat(b, "+.2f", "%").replace("-", "\u2212"), f"{w:.1f}%"]
                     for a, b, w in zip(rupees, pct, shown['WT'])],
         hovertemplate=("<b>%{y}</b><br>Effect: %{customdata[0]}<br>Price: %{customdata[1]}"
@@ -1777,7 +1778,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 # it lands on, and rotated 90 degrees in a narrow column.
                 textposition='outside',
                 cliponaxis=False,
-                textfont=dict(size=11, color=ink_muted(), family=CHART_FONT),
+                textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
                 hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f}%<extra></extra>",
                 customdata=top_5_gainers[['WT', 'WEIGHTED RETURN %']][::-1].values,
             ))
@@ -1805,7 +1806,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 # it lands on, and rotated 90 degrees in a narrow column.
                 textposition='outside',
                 cliponaxis=False,
-                textfont=dict(size=11, color=ink_muted(), family=CHART_FONT),
+                textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
                 hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f}%<extra></extra>",
                 customdata=top_5_losers[['WT', 'WEIGHTED RETURN %']].values,
             ))
@@ -1884,7 +1885,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             marker=dict(
                 size=bubble_sizes,
                 color=df['GAIN %'],
-                colorscale=[[0, chart_color("rose")], [0.5, chart_color("accent")], [1, chart_color("emerald")]],
+                colorscale=[[0, chart_color("rose")], [0.5, chart_color("slate")], [1, chart_color("emerald")]],
                 cmid=0,
                 line=dict(width=1, color=panel_bg()),
                 opacity=0.85,
@@ -1894,7 +1895,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             # A name beside a point at the plot's edge was cut by Plotly's
             # plot-area clip; names may draw into the margin.
             cliponaxis=False,
-            textfont=dict(size=9, color=ink(), family=CHART_FONT),
+            textfont=dict(size=12, color=ink(), family=CHART_FONT),
             # The symbol moves into customdata because `text` is now blank
             # for most points — hover must still name every one of them.
             hovertemplate=("<b>%{customdata[0]}</b><br>Weight: %{x:.1f}%"
@@ -1948,7 +1949,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             # Let the tallest bar's label draw into the margin instead of being
             # clipped at the axis.
             cliponaxis=False,
-            textfont=dict(size=9, color=ink_muted(), family=CHART_FONT),
+            textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
             hovertemplate="<b>%{x}</b><br>Contribution: %{y:.3f}%<br>Return: %{customdata[0]:.1f}%<br>Weight: %{customdata[1]:.1f}%<extra></extra>",
             customdata=contrib_sorted[['GAIN %', 'WT']].values,
         ))
@@ -2190,7 +2191,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         # Plotly draws subplot titles in ITS default 16px sans. These name
         # two columns of a chart, which is the app's caption tier.
         for _ann in fig_contrib.layout.annotations:
-            _ann.font = dict(size=10, family="JetBrains Mono, monospace",
+            _ann.font = dict(size=12, family="JetBrains Mono, monospace",
                              color=ink_subtle())
 
         colors_ret = [chart_color("emerald") if x >= 0 else chart_color("rose") for x in contrib_df['WEIGHTED RETURN %']]
@@ -2210,7 +2211,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             # it lands on, and rotated 90 degrees in a narrow column.
             textposition='outside',
             cliponaxis=False,
-            textfont=dict(size=9, color=ink_muted(), family=CHART_FONT),
+            textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
             showlegend=False,
         ), row=1, col=1)
 
@@ -2228,7 +2229,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             # it lands on, and rotated 90 degrees in a narrow column.
             textposition='outside',
             cliponaxis=False,
-            textfont=dict(size=9, color=ink_muted(), family=CHART_FONT),
+            textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
             showlegend=False,
         ), row=1, col=2)
 
@@ -2962,7 +2963,7 @@ def render_analysis_mode(
                 y=bench_norm.values,
                 mode='lines',
                 name=f'{BENCHMARK_NAME} ({bench_ret:+.2f}%)',
-                line=dict(color=chart_color("cyan"), width=2, dash='dot'),
+                line=dict(color=chart_color("slate"), width=2, dash='dot'),
                 hovertemplate=f'%{{x|%b %d, %Y}}<br>{BENCHMARK_NAME}: %{{y:.2f}}<extra></extra>',
             ))
 
@@ -3166,7 +3167,7 @@ def render_analysis_mode(
             annotation_xanchor="left",
             # The label carries its line's own claim, so the reader does not
             # have to trace a dotted rule back to a legend that is not there.
-            annotation_font=dict(size=10, family=CHART_FONT,
+            annotation_font=dict(size=12, family=CHART_FONT,
                                  color=ink_subtle()),
         )
         fig_hist.add_vline(
@@ -3180,7 +3181,7 @@ def render_analysis_mode(
             # line's label belongs clear of the marks it is a reference FOR.
             annotation_position="top",
             annotation_xanchor="right",
-            annotation_font=dict(size=10, family=CHART_FONT,
+            annotation_font=dict(size=12, family=CHART_FONT,
                                  color=chart_color("rose")),
         )
         _apply_theme(
@@ -3332,11 +3333,11 @@ def render_analysis_mode(
             z=heatmap_data,
             x=col_labels,
             y=year_labels,
-            colorscale=[[0, chart_color("rose")], [0.5, panel_bg()], [1, chart_color("emerald")]],
+            colorscale=text_scale("rose", "emerald"),
             zmid=0,
             text=[[f"{v:.1f}%" if pd.notna(v) else "" for v in row] for row in heatmap_data],
             texttemplate="%{text}",
-            textfont=dict(size=10, color=ink(), family="JetBrains Mono, monospace"),
+            textfont=dict(size=12, color=ink(), family="JetBrains Mono, monospace"),
             hovertemplate="Year: %{y}<br>%{x}: %{z:.2f}%<extra></extra>",
             showscale=False,
         ))
@@ -3347,7 +3348,7 @@ def render_analysis_mode(
         # own two axes, at the app's own tick size.
         _apply_theme(fig_heat, height=max(CHART_HEIGHT_SM, len(years) * 38 + 80),
                      margin=CHART_MARGIN_HEATMAP, axes=False)
-        _tick = dict(size=9, family="JetBrains Mono, monospace", color=ink_subtle())
+        _tick = dict(size=12, family="JetBrains Mono, monospace", color=ink_subtle())
         fig_heat.update_xaxes(side='top', tickangle=0, type='category', dtick=1,
                               showgrid=False, zeroline=False, tickfont=_tick)
         fig_heat.update_yaxes(autorange='reversed', type='category', dtick=1,
@@ -3389,7 +3390,7 @@ def render_analysis_mode(
             # it lands on, and rotated 90 degrees in a narrow column.
             textposition='outside',
             cliponaxis=False,
-            textfont=dict(size=10, color=ink_muted(), family=CHART_FONT),
+            textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
             hovertemplate="<b>%{y}</b><br>Return: %{customdata[0]:.1f}%<br>Weight: %{customdata[1]:.1f}%<br>Contribution: %{x:.2f}%<extra></extra>",
             customdata=attr_df[['Return', 'Weight']].values,
         ))
