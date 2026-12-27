@@ -135,7 +135,7 @@ def render_section_header(
     st.markdown(
         f'<div class="{hdr_class}">'
         f'<div class="{icon_class}">{svg}</div>'
-        f'<div class="text"><h3>{html_mod.escape(title)}</h3></div>'
+        f'<div class="text"><h3>{_glue(html_mod.escape(title))}</h3></div>'
         f'{desc_html}'
         f'</div>',
         unsafe_allow_html=True,
@@ -199,7 +199,12 @@ def render_note(text: str) -> None:
 # theme.css styles `[class*="st-key-panel-"]`.
 
 def _glue(html: str) -> str:
-    """Running text that breaks after a dot, never before it, and keeps a sign with its rupees."""
+    """Running text that breaks after a dot, never before it, and never inside a date, a "\u2265 1" or a rupee figure."""
+    html = re.sub(r"(\u20b9[\d.,]+) (L|Cr)\b", "\\1\u00a0\\2", html)
+    html = re.sub(r"\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b(?: (\d{4}|\d{2})\b(?![.,:]\d))?",
+                  lambda m: "\u00a0".join(g for g in m.groups() if g), html)
+    html = re.sub(r"(?:(?<= )([A-Za-z]) )?([\u2265\u2264]) (?=[\d\u20b9])",
+                  lambda m: (m[1] + "\u00a0" if m[1] else "") + m[2] + "\u00a0", html)
     return re.sub(r"([+\u2212-])\u20b9", "\\1\u2060\u20b9", html).replace(" \u00b7 ", "\u00a0\u00b7 ")
 
 

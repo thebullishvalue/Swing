@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ---
 
+## [v2.6.1] - 2026-12-27
+### Fixed
+- **Hovers say what they are over.** The Concentration Curve's was headed by a bare "7", over figures with no percent sign; the monthly heatmap's
+  said the month twice.
+- The monthly heatmap marks gains with a plus and losses with a true minus, and says what a starred year is.
+- The line at 1 on the relative chart is grey: it is a reference, not a gain. The rolling Sharpe marks its target.
+- "and 0 did not move" is left out.
+- **A date or a figure is not split at the end of a line.** "to 29 / Dec" and "₹2.72 / L" were. Now the whole of it moves down.
+- The date field reads day first (15/09/2026), as the rest of the page does.
+- The upload box is as tall as its words, which had run out of it.
+
+---
+
 ## [v2.6.0] - 2026-12-27
 ### Changed
 - **The page list, after Samhita's.** A page's row is as wide as the fields and buttons under it; it stood 8px in from both sides.

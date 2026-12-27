@@ -246,6 +246,8 @@ def test_today_in_words():
     assert text.startswith("1 holding rose, 1 fell and 1 did not move.")
     assert "<strong>AAA</strong> cost the most, \u2212₹120." in text      # two rows, one holding
     assert "<strong>BBB</strong> added the most, +₹40." in text
+    moved = app.today_read(df[df["SYMBOL"] != "CCC"])
+    assert moved.startswith("1 holding rose and 1 fell.") and " 0 " not in moved
     assert app.today_read(df.assign(**{"TODAY CHANGE": 0.0})) == "No holding has moved in this session."
 
 

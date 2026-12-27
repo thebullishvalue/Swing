@@ -1261,7 +1261,7 @@ def _anchor_control() -> date | None:
     if st.toggle("Measure from a date", key="use_anchor_date",
                  help="Replaces the 1W to MAX window with one that starts on the date you pick"):
         st.session_state.setdefault("anchor_picker", kept or _today_ist() - timedelta(days=365))
-        chosen = st.date_input("Start date", key="anchor_picker", label_visibility="collapsed",
+        chosen = st.date_input("Start date", format="DD/MM/YYYY", key="anchor_picker", label_visibility="collapsed",
                                min_value=ANCHOR_MIN, max_value=_today_ist())
     st.session_state["anchor_date"] = chosen
     return chosen
@@ -1642,7 +1642,9 @@ def today_read(df: pd.DataFrame) -> str:
     up, down = int((change >= 0.005).sum()), int((change <= -0.005).sum())
     if not up and not down:
         return "No holding has moved in this session."
-    parts = [f"{_count(up)} rose, {down} fell and {len(change) - up - down} did not move."]
+    still = len(change) - up - down
+    parts = [f"{_count(up)} rose, {down} fell and {still} did not move." if still
+             else f"{_count(up)} rose and {down} fell."]          # it read "and 0 did not move"
     if down:
         parts.append(f"<strong>{_html.escape(change.idxmin())}</strong> cost the most, "
                      f"{_whole_rupees(change.min())}.")
@@ -2082,7 +2084,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             render_metric_card("Effective N", f"{effective_n:.1f}",
                                subtext="1/HHI equivalent", color_class="info")
         with c5:
-            render_metric_card("HHI", f"{hhi:.0f}", subtext="<1500 = diverse",
+            render_metric_card("HHI", f"{hhi:,.0f}", subtext="<1,500 = diverse",
                                color_class='warning' if hhi > 1500 else 'success')
         with c6:
             render_metric_card("Gini Coeff", f"{gini:.2f}",
@@ -2150,6 +2152,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 mode='lines',
                 name='Equal Weight',
                 line=dict(color=ink_subtle(), dash='dash', width=1),
+                hoverinfo='skip',       # the portfolio's hover says both
             ))
             fig_lorenz.add_trace(go.Scatter(
                 x=list(range(n + 1)),
@@ -2160,6 +2163,11 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 marker=dict(size=4),
                 fill='tonexty',
                 fillcolor=chart_rgba("accent", 0.15),
+                # The hover was headed by a bare "7", over figures with no percent sign.
+                customdata=[[f"{k} largest holdings" if k > 1 else "Largest holding" if k else "No holdings",
+                             f"{c:.2f}", f"{100 * k / n:.2f}"] for k, c in enumerate([0.0, *cum_weights])],
+                hovertemplate="%{customdata[0]}<br>Portfolio: %{customdata[1]}%<br>"
+                              "Equal weight: %{customdata[2]}%<extra></extra>",
             ))
             # guides, not gains: quiet, as the beta chart's market line (green read as a gain, cyan as a series)
             fig_lorenz.add_hline(y=50, line_dash="dot", line_color=ink_subtle(),
@@ -2174,6 +2182,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 y_title='Cumulative Weight (%)',
             )
             fig_lorenz.update_yaxes(range=[0, 105])
+            fig_lorenz.update_layout(hovermode="x")
             render_chart_panel(fig_lorenz, key="lorenz",
                                title="Concentration Curve",
                                context="cumulative weight vs holdings")
@@ -2194,7 +2203,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         contrib_df = contrib_df.sort_values('WEIGHTED RETURN %', ascending=False)
 
         fig_contrib = make_subplots(rows=1, cols=2, shared_yaxes=True,
-                                    subplot_titles=('Return · pp', 'Concentration · %'),
+                                    subplot_titles=('Return', 'Concentration'),
                                     # Room for the left panel's outside value
                                     # labels, which at 0.02 landed inside the
                                     # right panel.
@@ -2257,6 +2266,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         # Each half is half a chart wide, and a label's width is fixed in
         # pixels: on a phone 0.35 of a half-width axis is narrower than "-0.18%".
         _pad_for_value_labels(fig_contrib, frac=0.45)
+        fig_contrib.update_xaxes(nticks=4, tickangle=0)      # half a chart each: five figures were turned on their side on a phone
 
         render_chart_panel(fig_contrib, key="contribution",
                                context="PORTFOLIO · return pp · concentration share %")
@@ -2300,7 +2310,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             with col_s4:
                 render_sub_header("Diversification")
                 render_rail_readout([
-                    ("HHI", f"{hhi:.0f}", ""),
+                    ("HHI", f"{hhi:,.0f}", ""),
                     ("Effective N", f"{effective_n:.1f}", "accent"),
                     ("Gini", f"{gini:.3f}", ""),
                     ("Div Ratio", f"{div_ratio:.2f}", ""),
@@ -3242,7 +3252,7 @@ def render_analysis_mode(
                     customdata=[_zero_unsigned(f"{v:.2f}".replace("-", "\u2212")) for v in roll_sharpe.values],
                     hovertemplate='Sharpe: %{customdata}<extra></extra>',
                 ))
-                fig_rs.add_hline(y=1, line_dash="dash", line_color=chart_color("emerald"))     # the heading names it: the line ran through its label
+                fig_rs.add_hline(y=1, line_dash="dot", line_color=ink_subtle())     # a reference, not a gain: it was green
                 fig_rs.add_hline(y=0, line_dash="dash", line_color=ink_subtle())
                 _apply_theme(
                     fig_rs, height=CHART_HEIGHT_SM, show_legend=False,
@@ -3251,7 +3261,7 @@ def render_analysis_mode(
                 )
                 fig_rs.update_xaxes(tickformat='%b %Y')
                 render_chart_panel(fig_rs, key="rolling-sharpe", title="Sharpe",
-                                   context=_ctx(f"{rolling_window}d rolling · green = target 1"))
+                                   context=_ctx(f"{rolling_window}d rolling · dots = target 1"))
 
         with col_rb:
             if bench_returns is not None and len(bench_returns) > rolling_window:
@@ -3293,7 +3303,7 @@ def render_analysis_mode(
     if len(monthly) > 0:
         render_section_header(
             "Monthly Returns Heatmap",
-            "Month-over-month return by calendar year · a starred year is partial",
+            "Month-over-month return by calendar year · a starred year began inside the window",
             icon="grid", accent="emerald",
         )
         # Create a proper month-year structure
@@ -3345,10 +3355,14 @@ def render_analysis_mode(
             y=year_labels,
             colorscale=text_scale("rose", "emerald"),
             zmid=0,
-            text=[[f"{v:.1f}%" if pd.notna(v) else "" for v in row] for row in heatmap_data],
+            text=[[_stat(v, "+.1f", "%") if pd.notna(v) else "" for v in row] for row in heatmap_data],
             texttemplate="%{text}",
             textfont=dict(size=12, color=ink(), family="JetBrains Mono, monospace"),
-            hovertemplate="Year: %{y}<br>%{x}: %{z:.2f}%<extra></extra>",
+            customdata=[[f"{f'{year} total' if col == 'YEAR' else f'{col} {year}'}<br>{v:+.2f}%".replace("-", "\u2212")
+                         if pd.notna(v) else "" for col, v in zip(col_labels, row)]
+                        for year, row in zip(years, heatmap_data)],
+            # It said the month twice: a unified heading "Jan" over "Jan: −12.34%".
+            hovertemplate="%{customdata}<extra></extra>",
             showscale=False,
         ))
 
@@ -3358,6 +3372,7 @@ def render_analysis_mode(
         # own two axes, at the app's own tick size.
         _apply_theme(fig_heat, height=max(CHART_HEIGHT_SM, len(years) * 38 + 80),
                      margin=CHART_MARGIN_HEATMAP, axes=False)
+        fig_heat.update_layout(hovermode="closest")
         _tick = dict(size=12, family="JetBrains Mono, monospace", color=ink_subtle())
         fig_heat.update_xaxes(side='top', autotickangles=[0, 90], type='category', dtick=1,     # upright on a phone: twelve months ran together
                              
