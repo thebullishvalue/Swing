@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ---
 
+## [v2.7.0] - 2026-12-28
+### Added
+- **The terminal says what was done with the app**, one line for each thing, always in the same columns: time, session, page,
+  event, result, time taken, facts. Visits, pages, prices and how they were got, history, the export and failures. A click
+  that changes nothing adds no line, and nothing private is written: no holding and no amount. The log had named holdings
+  that found no price.
+### Fixed
+- **An update no longer breaks a page that is open.** Streamlit dropped the app's code file by file while pages were still
+  reading it, and a page could fail with a KeyError. Changed code is now read all at once, one page at a time.
+- Export Holdings gave its file a type no program knows. It is an Excel file's now.
+
+---
+
 ## [v2.6.1] - 2026-12-27
 ### Fixed
 - **Hovers say what they are over.** The Concentration Curve's was headed by a bare "7", over figures with no percent sign; the monthly heatmap's
