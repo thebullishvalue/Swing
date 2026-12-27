@@ -1791,7 +1791,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 textposition='outside',
                 cliponaxis=False,
                 textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f}%<extra></extra>",
+                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f} pp<extra></extra>",
                 customdata=top_5_gainers[['WT', 'WEIGHTED RETURN %']][::-1].values,
             ))
             _apply_theme(
@@ -1819,7 +1819,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 textposition='outside',
                 cliponaxis=False,
                 textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f}%<extra></extra>",
+                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f} pp<extra></extra>",
                 customdata=top_5_losers[['WT', 'WEIGHTED RETURN %']].values,
             ))
             _apply_theme(
@@ -1915,9 +1915,9 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             # The symbol moves into customdata because `text` is now blank
             # for most points — hover must still name every one of them.
             hovertemplate=("<b>%{customdata[0]}</b><br>Weight: %{x:.1f}%"
-                           "<br>Return: %{y:.2f}%<br>Value: \u20b9%{customdata[1]:,.0f}"
+                           "<br>Return: %{y:.2f}%<br>Value: %{customdata[1]}"
                            "<extra></extra>"),
-            customdata=df[['SYMBOL', 'CURR. VALUE']].values,
+            customdata=list(zip(df['SYMBOL'], df['CURR. VALUE'].map(format_currency))),      # Plotly groups in thousands: "₹104,581"
         ))
 
         fig_scatter.add_hline(y=0, line_dash="dash", line_color=ink_subtle(), line_width=1)
@@ -1957,7 +1957,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             y=contrib_sorted['SYMBOL'],
             x=contrib_sorted['WEIGHTED RETURN %'],
             marker_color=colors,
-            text=[_stat(x, "+.2f", "%") for x in contrib_sorted['WEIGHTED RETURN %']],
+            text=[_stat(x, "+.2f", "") for x in contrib_sorted['WEIGHTED RETURN %']],
             # OUTSIDE, and horizontal. `auto` lets Plotly drop the label inside
             # the bar whenever it "fits", and in a 37px-wide column that means
             # rotating it 90 degrees — so every value read bottom-to-top in the
@@ -1967,7 +1967,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             textposition='outside',
             cliponaxis=False,
             textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-            hovertemplate="<b>%{y}</b><br>Contribution: %{x:.2f}%<br>Return: %{customdata[0]:.2f}%<br>Weight: %{customdata[1]:.1f}%<extra></extra>",
+            hovertemplate="<b>%{y}</b><br>Contribution: %{x:.2f} pp<br>Return: %{customdata[0]:.2f}%<br>Weight: %{customdata[1]:.1f}%<extra></extra>",
             customdata=contrib_sorted[['GAIN %', 'WT']].values,
         ))
         _apply_theme(
@@ -2214,9 +2214,9 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             marker_color=colors_ret,
             name="Return",
             # The holding's name and its figure: the shared hover gave "— · −0.10%" under the bar's own value.
-            customdata=[_zero_unsigned(f"{x:+.2f}%".replace("-", "\u2212")) for x in contrib_df['WEIGHTED RETURN %']],
+            customdata=[_stat(x, "+.2f", " pp").replace("-", "\u2212") for x in contrib_df['WEIGHTED RETURN %']],
             hovertemplate="%{y} · return %{customdata}<extra></extra>",
-            text=[f"{x:.2f}%" for x in contrib_df['WEIGHTED RETURN %']],
+            text=[_stat(x, "+.2f", "") for x in contrib_df['WEIGHTED RETURN %']],
             # OUTSIDE: `auto` drops the value inside the bar and paints it
             # in the app's ink — the same darkness as the saturated fill
             # it lands on, and rotated 90 degrees in a narrow column.
@@ -2962,7 +2962,7 @@ def render_analysis_mode(
         mode='lines',
         name=f'Portfolio ({port_ret_display:+.2f}%)',
         line=dict(color=chart_color("accent"), width=2.5),
-        hovertemplate='%{x|%b %d, %Y}<br>Portfolio: %{y:.2f}<extra></extra>',
+        hovertemplate='%{x|%d %b %Y}<br>Portfolio: %{y:.2f}<extra></extra>',
     ))
 
     if not benchmark_prices.empty and BENCHMARK_NAME in benchmark_prices.columns:
@@ -2976,7 +2976,7 @@ def render_analysis_mode(
                 mode='lines',
                 name=f'{BENCHMARK_NAME} ({bench_ret:+.2f}%)',
                 line=dict(color=chart_color("slate"), width=2, dash='dot'),
-                hovertemplate=f'%{{x|%b %d, %Y}}<br>{BENCHMARK_NAME}: %{{y:.2f}}<extra></extra>',
+                hovertemplate=f'%{{x|%d %b %Y}}<br>{BENCHMARK_NAME}: %{{y:.2f}}<extra></extra>',
             ))
 
     _apply_theme(
@@ -3395,14 +3395,14 @@ def render_analysis_mode(
             x=attr_df['Contribution'],
             orientation='h',
             marker_color=colors,
-            text=[_stat(x, "+.2f", "%") for x in attr_df['Contribution']],
+            text=[_stat(x, "+.2f", "") for x in attr_df['Contribution']],
             # OUTSIDE: `auto` drops the value inside the bar and paints it
             # in the app's ink — the same darkness as the saturated fill
             # it lands on, and rotated 90 degrees in a narrow column.
             textposition='outside',
             cliponaxis=False,
             textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-            hovertemplate="<b>%{y}</b><br>Return: %{customdata[0]:.1f}%<br>Weight: %{customdata[1]:.1f}%<br>Contribution: %{x:.2f}%<extra></extra>",
+            hovertemplate="<b>%{y}</b><br>Return: %{customdata[0]:.1f}%<br>Weight: %{customdata[1]:.1f}%<br>Contribution: %{x:.2f} pp<extra></extra>",
             customdata=attr_df[['Return', 'Weight']].values,
         ))
         _apply_theme(

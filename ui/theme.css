@@ -1476,6 +1476,8 @@
     height: auto !important;
     min-height: 38px !important;
 }
+/* In 1.51 there is no row between, and Streamlit's own -16px laid the label's last 5px over its control. */
+[data-testid="stSidebarUserContent"] [data-testid="stMarkdown"]:has(.sidebar-title) > [data-testid="stMarkdownContainer"] { margin-bottom: -8px !important; }
 .sidebar-title::after {
     content: ""; flex: 1; height: 1px; background: var(--line);
 }
@@ -2430,6 +2432,8 @@
 [class*="st-key-panel-"] [data-testid="stMarkdownContainer"]:not(:has(> .panel-hdr)) {
     margin-bottom: 0 !important;
 }
+/* …and with it the last paragraph's own: a message stood high in its box, and the words before the next thing were too far off. */
+[class*="st-key-panel-"] [data-testid="stMarkdownContainer"]:not(:has(> .panel-hdr)) > p:last-child { margin-bottom: 0 !important; }
 /* A panel header's context line (instrument · window · units) was nowrap, so a
    long one ran past the panel on a phone and was cut mid-word at the clipping
    edge. It wraps at word breaks instead; on a desktop it still fits one line. */
@@ -2510,16 +2514,15 @@
     font-family: var(--sans) !important; font-size: var(--fs-sm) !important; line-height: 1.6 !important;
 }
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) {
-    border-left-color: var(--short) !important; background: linear-gradient(var(--short-fill), var(--short-fill)) var(--surface-1) !important;
+    background: linear-gradient(var(--short-fill), var(--short-fill)) var(--surface-1) !important;
 }
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) {
-    border-left-color: var(--caution) !important; background: linear-gradient(var(--caution-fill), var(--caution-fill)) var(--surface-1) !important;
+    background: linear-gradient(var(--caution-fill), var(--caution-fill)) var(--surface-1) !important;
 }
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]) {
-    border-left-color: var(--system) !important;
-}
+    }
 [data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) {
-    border-left-color: var(--long) !important; background: linear-gradient(var(--long-fill), var(--long-fill)) var(--surface-1) !important;
+    background: linear-gradient(var(--long-fill), var(--long-fill)) var(--surface-1) !important;
 }
 /* The icon is muted and inherits the severity colour, rather than arriving
    as a filled glyph two weights heavier than every other icon on screen. */
@@ -2888,8 +2891,6 @@
     /* The nine windows share one row; MAX used to drop to a second. */
     [class*="st-key-panelrow-"] [data-testid="stElementContainer"]:has([data-testid="stButtonGroup"]),
     [class*="st-key-panelrow-"] [data-testid="stButtonGroup"] { width: 100% !important; }
-    /* Equal shares of the row. Streamlit ends a button group with an ::after that takes all the spare room. */
-    [class*="st-key-panelrow-"] [data-testid="stButtonGroup"] [role="radiogroup"]::after { display: none !important; }
     [class*="st-key-panelrow-"] [data-testid="stButtonGroup"] button {
         flex: 1 1 0 !important; min-width: 0 !important; padding-left: 0 !important; padding-right: 0 !important;
     }
@@ -2923,6 +2924,8 @@
 [class*="st-key-panelrow-"] [data-testid="stButtonGroup"] > div { width: 100% !important; max-width: none !important; }
 [class*="st-key-panelrow-"] [data-testid="stButtonGroup"] button { flex: 1 1 auto !important; }
 
+/* The rail kept 10px at each side for a scrollbar, and its head stopped short of both edges. */
+[data-testid="stSidebarContent"] { scrollbar-gutter: auto !important; }
 /* The rail's tagline was one line with an ellipsis and lost its last word at
    every width ("… PORTFOLIO LE…"). The 64px brand band holds two lines. */
 [data-testid="stSidebar"] .nav-brand .tagline {
@@ -3508,6 +3511,9 @@ html, body { -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !
     color: var(--ink-tertiary) !important; -webkit-text-fill-color: var(--ink-tertiary) !important;
 }
 :is([data-testid="stSelectbox"], [data-testid="stMultiSelect"], [data-testid="stDateInput"]) svg { color: var(--ink-quaternary) !important; }
+/* A choice of several looks like a choice of one: its arrow was half as large again, and its words began 2px further left. */
+[data-testid="stMultiSelect"] [data-baseweb="select"] > div > div:last-child svg { width: 16px !important; height: 16px !important; }
+[data-testid="stMultiSelect"] [data-baseweb="select"] > div > div:first-child:not(:has([data-baseweb="tag"])) { padding-left: 10px !important; }
 [data-testid="stSelectbox"] [data-baseweb="select"]:focus-within svg { color: var(--accent) !important; }
 
 /* A number's steppers sit inside its box, ruled off by a hairline, achromatic. */
@@ -3526,6 +3532,8 @@ html, body { -webkit-text-size-adjust: 100% !important; text-size-adjust: 100% !
     border-radius: var(--r-sm) !important; color: var(--ink) !important;
 }
 [data-testid="stMultiSelect"] [data-baseweb="tag"] span { color: var(--ink) !important; }
+/* The whole name where there is room: the 128px it comes with cut "Gold, by its ETF" in an empty row. */
+[data-testid="stMultiSelect"] [data-baseweb="tag"] span[title] { max-width: 100% !important; }
 [data-testid="stMultiSelect"] [data-baseweb="tag"] svg { color: var(--ink-tertiary) !important; }
 
 /* Checkbox and toggle. The option is prose: the reading face, sentence case. The box is
@@ -3742,3 +3750,6 @@ html body [data-testid^="stBaseButton-primary"]:disabled p { color: var(--ink-te
    that was, and a turn to landscape then leaves blank at the side (see the turn guard in
    ui/theme.py, which makes it measure again). */
 html, body { max-width: 100%; overflow-x: clip; }
+
+/* Shares of the row, at every width. Streamlit ends a button group with an ::after that takes all the spare room. */
+[class*="st-key-panelrow-"] [data-testid="stButtonGroup"] [role="radiogroup"]::after { display: none !important; }
