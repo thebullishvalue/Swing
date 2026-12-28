@@ -76,9 +76,9 @@ How Swing is built, how to use each mode, what it reads and how to configure it.
 
 ### Sidebar Controls
 
-- **Refresh Prices**: Clear cached prices and fetch fresh data from Yahoo Finance
+- **Refresh Prices**: fetches every price and the price history again, and reads the portfolio file again
 - **Pages**: Dashboard, Analytics and Position
-- **Measure from a date** (Analytics only): a start date in place of the 1W to MAX window
+- **Measure from a date** (Analytics only): a first day of your choice in place of the 1W to MAX window
 - **Appearance**: Paper or Slate
 
 In market hours an open page renews itself every five minutes, without dimming or moving. The appearance,
@@ -99,9 +99,9 @@ in that browser, so a refresh returns to the same view.
 ### Analytics
 
 - Select a timeframe using the buttons (or pick a start date in the sidebar)
-- Review the normalized performance chart vs NIFTY 50
-- Analyze risk-adjusted metrics, benchmark comparison, and attribution analysis
-- Explore rolling analytics, monthly heatmap, and detailed statistics
+- The chart shows the portfolio and the NIFTY 50, both starting at 100
+- Each figure has a note (the small ? on its card) that says what it is, and what turns it green, amber or red
+- Below are the monthly returns, what each holding added, and the detailed statistics
 
 What the numbers are:
 
@@ -110,9 +110,12 @@ What the numbers are:
 - **A window starts at the last close on or before its first day**; YTD at the last close of the year before.
 - **A dash means not measurable.** Beta, alpha, capture and the other benchmark statistics need at least six
   daily returns, so 1W shows only the two returns and their difference. Sharpe and Sortino need twenty.
-- **Nothing under a year is annualised**, as the GIPS standards require. CAGR, Calmar, the Information Ratio and
-  Treynor wait for a year of data; alpha over less is for the period itself.
+- **No return for under a year is annualised**, as the GIPS standards require. CAGR, Calmar, the Information Ratio and
+  Treynor wait for a year of data; alpha over less is for the period itself. Volatility and
+  tracking error are always given at a yearly rate.
 - **Up and down capture** compare the average day, compounded, on the days the NIFTY 50 rose or fell.
+- **Today is called Today only on its day.** On a weekend or a holiday the figures are headed Last Session. A holding
+  with no price from the session is counted apart from those that did not move.
 - **Large one-day moves are named, not corrected.** Yahoo does not adjust for a demerger, so the parent's fall
   counts as a loss. A run of bad prints that comes back within five sessions is dropped.
 

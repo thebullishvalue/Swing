@@ -6,7 +6,7 @@
 
 Portfolio Tracker · Live Prices · Performance · Risk
 
-[![Version](https://img.shields.io/badge/version-2.7.1-2B5FD9)](CHANGELOG.md) [![Python](https://img.shields.io/badge/python-3.11_to_3.13-3776AB)](requirements.txt) [![Streamlit](https://img.shields.io/badge/streamlit-1.51.0-FF4B4B)](requirements.txt) [![License](https://img.shields.io/badge/license-proprietary-6B7280)](LICENSE) [![Pragyam Family](https://img.shields.io/badge/pragyam-family-0F1217)](#the-pragyam-family)
+[![Version](https://img.shields.io/badge/version-2.8.0-2B5FD9)](CHANGELOG.md) [![Python](https://img.shields.io/badge/python-3.11_to_3.13-3776AB)](requirements.txt) [![Streamlit](https://img.shields.io/badge/streamlit-1.51.0-FF4B4B)](requirements.txt) [![License](https://img.shields.io/badge/license-proprietary-6B7280)](LICENSE) [![Pragyam Family](https://img.shields.io/badge/pragyam-family-0F1217)](#the-pragyam-family)
 
 </div>
 
@@ -39,10 +39,10 @@ Comprehensive portfolio overview with three organized tabs:
 
 #### Performance Analysis
 - **Today**: the rupee effect of each holding in the latest session, in a sentence and a chart
-- **Performance Snapshot**: Win Rate, Average Winner/Loser, Best/Worst Performer
+- **Performance Snapshot**: the share of holdings in profit, the average gain and loss, the best and worst holding
 - **Best and Worst Positions**: the five highest and lowest by return on cost, side by side
-- **Risk-Return Profile**: Scatter plot of Return vs Weight (bubble size = current value) with guide lines
-- **Return Attribution**: Waterfall chart showing each holding's contribution to total portfolio return
+- **Weight and Return**: each holding's return on cost against its weight (bubble size = current value), with guide lines
+- **Return Attribution**: what each holding adds to the portfolio's return on cost, in points
 - **Portfolio Composition**: Value-weighted treemap with gain/loss coloring
 
 #### Portfolio Details
@@ -51,37 +51,37 @@ Comprehensive portfolio overview with three organized tabs:
 - Export functionality to download the holdings, with their gains and price sources, as an Excel file
 
 #### Holdings Analytics
-- **Concentration Metrics**: HHI, Effective N, Gini Coefficient, Top 5/10 concentration percentages
-- **Performance Distribution**: Win rate, average/median returns, return dispersion (standard deviation)
+- **Concentration Metrics**: HHI, effective holdings, Gini, the share held by the five and ten largest
+- **Performance Distribution**: holdings in profit and below cost, the average and median return, the middle half, the standard deviation
 - **Weight Distribution Treemap**: Visualize position sizes with gain/loss coloring
-- **Lorenz Curve**: Concentration curve visualization vs equal-weight reference line
-- **Risk & Return Contribution**: Dual horizontal bar chart showing return contribution and share of concentration
+- **Concentration Curve**: the share held by the largest holdings, beside a line of equal weights
+- **Return and Concentration by Holding**: what each adds to the return, beside what it adds to the concentration
 
 ### Analytics
 
-Institutional analytics with NIFTY 50 benchmark comparison:
+Today's holdings held through any window, beside the NIFTY 50:
 
 #### Timeframe Selection
 - Interactive timeframe buttons: 1W, 1M, 3M, 6M, YTD, 1Y, 2Y, 5Y, MAX
-- Custom anchor date support for metrics calculated from a specific start date
+- Or a first day of your own choice
 
 #### Risk-Adjusted Performance Metrics
-- **Return Metrics**: Period Return, CAGR (a year or longer), Annualized Volatility, Daily Volatility
+- **Return Metrics**: Period Return, CAGR (a year or longer), yearly and daily volatility
 - **Risk-Adjusted Ratios**: Sharpe, Sortino, Calmar, Information Ratio, Treynor Ratio
 - **Tail Risk Measures**: VaR (95%, 99%), CVaR (Expected Shortfall)
-- **Distribution Analytics**: Win Rate, Best/Worst Day, Skewness, Kurtosis, Profit Factor
+- **Distribution Analytics**: Days Up, Best/Worst Day, Skewness, Kurtosis, Profit Factor
 
 #### Benchmark Comparison (NIFTY 50)
 - **Relative Performance**: Portfolio vs NIFTY 50 normalized chart (pegged to 100)
 - **Benchmark Metrics**: Alpha, Beta, R-Squared, Correlation, Tracking Error
-- **Capture Ratios**: Up Capture and Down Capture for bull/bear market analysis
+- **Capture Ratios**: the average day on the days the index rose (Up Capture) and fell (Down Capture)
 
 #### Advanced Analytics
-- **Drawdown Analysis**: Underwater equity curve with maximum drawdown marker
+- **Falls From a Peak**: how far below its highest value so far, with the deepest fall marked
 - **Returns Distribution**: Histogram of daily returns with VaR overlay
-- **Rolling Analytics**: Dynamic window rolling Sharpe Ratio and Beta
-- **Monthly Returns Heatmap**: Year × Month returns matrix with YTD column
-- **Holding Attribution**: Individual contribution to portfolio return visualization
+- **Rolling Sharpe and Beta**: each point measured over the sessions that end on it
+- **Monthly Returns**: each month's return, and the year's at the end of its row
+- **Holding Attribution**: what each holding added to the window's return, in points
 
 ## Quick Start
 

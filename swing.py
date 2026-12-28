@@ -871,7 +871,7 @@ def calculate_metrics(
     df = df.copy()
     symbols = df['SYMBOL'].tolist()
 
-    _p(20, "Resolving Market Data", f"tiered sources · {len(symbols)} holdings")
+    _p(20, "Fetching Prices", _count(len(symbols)))
 
     # One cached walk of the source hierarchy yields both the current price and
     # the previous close, so the two can never come from disagreeing sources.
@@ -889,7 +889,7 @@ def calculate_metrics(
     sessions = [q.asof or fetched_at.date() for q in quotes.values()]
     session = max(sessions) if sessions else None
 
-    _p(90, "Computing Analytics", f"{len(symbols)} holdings")
+    _p(90, "Working Out the Figures", _count(len(symbols)))
 
     # 3. Update CURRENT PRICE column using resolved data
     df['FETCHED PRICE'] = df['SYMBOL'].map(price_map)
@@ -952,6 +952,8 @@ def calculate_metrics(
         'Top 5 Concentration': df['WT'].nlargest(5).sum(),
         'Number of Holdings': len(df),
         'Session': session,
+        # On a Sunday the newest session is Friday's: its move is not today's.
+        'Day': "Today" if session == _today_ist() else "Last Session",
         'Live': any(q.live for q in quotes.values()),
         'Fetched At': fetched_at,
     }
@@ -990,6 +992,20 @@ def format_currency(value: float) -> str:
     return formatted
 
 
+#: The file's headings where the program's own name for a column is not what the page calls it.
+EXPORT_NAMES = {
+    'CURRENT PRICE': 'PRICE', 'PREV CLOSE': 'CLOSE BEFORE IT', 'PRICE SOURCE': 'PRICE FROM', 'PRICE ASOF': 'PRICE OF',
+    'CURR. VALUE': 'VALUE', 'WT': 'WEIGHT %', 'TODAY CHANGE': 'DAY CHANGE', 'TODAY %': 'DAY CHANGE %',
+    'WEIGHTED RETURN %': 'CONTRIBUTION (POINTS)',
+}
+
+
+def _source_name(source: str) -> str:
+    """Where a price came from, in words."""
+    return {"yahoo:quote": "Yahoo live", "yahoo:history": "Yahoo daily", "nse:live": "NSE live", "bse:live": "BSE live",
+            "nse:bhavcopy": "NSE end of day", "bse:bhavcopy": "BSE end of day"}.get(source, "No price, at cost")
+
+
 # Function to create downloadable Excel
 def to_excel(df: pd.DataFrame) -> bytes:
     """Generate Excel file from DataFrame."""
@@ -997,6 +1013,9 @@ def to_excel(df: pd.DataFrame) -> bytes:
     # What the screen shows, plus where each price came from. The input's own columns stay first, so
     # the file can be read back as a portfolio.
     export_df = df.drop(columns=['FETCHED PRICE', 'SETTLED'], errors='ignore')
+    if 'PRICE SOURCE' in export_df:
+        export_df['PRICE SOURCE'] = export_df['PRICE SOURCE'].map(_source_name)
+    export_df = export_df.rename(columns=EXPORT_NAMES)
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         export_df.to_excel(writer, index=False, sheet_name='Portfolio')
         sheet = writer.sheets['Portfolio']
@@ -1274,10 +1293,12 @@ def _anchor_control() -> date | None:
     st.session_state.setdefault("use_anchor_date", kept is not None)
     chosen = None
     if st.toggle("Measure from a date", key="use_anchor_date",
-                 help="Replaces the 1W to MAX window with one that starts on the date you pick"):
+                 help="Measures this page from a day of your choice in place of the 1W to MAX window. "
+                      "Position keeps its own window."):
         st.session_state.setdefault("anchor_picker", kept or _today_ist() - timedelta(days=365))
-        chosen = st.date_input("Start date", format="DD/MM/YYYY", key="anchor_picker", label_visibility="collapsed",
-                               min_value=ANCHOR_MIN, max_value=_today_ist())
+        chosen = st.date_input("First day", format="DD/MM/YYYY", key="anchor_picker",
+                               min_value=ANCHOR_MIN, max_value=_today_ist(),
+                               help="Returns are measured from the last close on or before this day.")
     st.session_state["anchor_date"] = chosen
     return chosen
 
@@ -1304,7 +1325,7 @@ def _render_appearance_control() -> None:
         mode = st.segmented_control(
             "Appearance", list(APPEARANCES), key="theme_mode",
             on_change=one_stays("theme_mode", theme_choice()), label_visibility="collapsed",
-            help="Slate — dark, for working. Paper — light, for reading and print.",
+            help="Paper is light, for reading and printing. Slate is dark.",
         )
         # Mirror the widget into the DURABLE key and rerun, so the stylesheet
         # at the top of main() is re-injected with the new value. Without the
@@ -1348,16 +1369,16 @@ def _quote_notices(df: pd.DataFrame, skipped: list[str] | None = None) -> list[d
         notices.append({
             "kind": "warning",
             "title": "Unpriced holdings",
-            "body": (f"No source returned a quote for {_fmt_symlist(unpriced)}. "
-                     f"These are valued at cost and contribute nothing to today's change."),
+            "body": (f"No price was found for {_fmt_symlist(unpriced)}. Until there is one, "
+                     f"{'it is' if len(unpriced) == 1 else 'they are'} counted at cost, with no gain and no change on the day."),
         })
     stale = df.loc[df['PREV CLOSE'].isna() & df['FETCHED PRICE'].notna(), 'SYMBOL'].tolist()
     if stale:
         notices.append({
             "kind": "info",
             "title": "No previous close",
-            "body": (f"{_fmt_symlist(stale)} resolved a price but no prior session "
-                     f"to measure it against; excluded from today's change."),
+            "body": (f"{_fmt_symlist(stale)}: there is a price, but no close from the session before to measure it "
+                     f"against. Counted as no change on the day."),
         })
 
     # A holding whose last trade is from an earlier session than the rest of the book: its price
@@ -1370,21 +1391,22 @@ def _quote_notices(df: pd.DataFrame, skipped: list[str] | None = None) -> list[d
             "title": "Priced from an earlier session",
             "body": (f"{_fmt_symlist(settled['SYMBOL'].tolist())} did not trade, or could not be "
                      f"priced, in the latest session and carry an earlier close (oldest "
-                     f"{oldest:%d %b %Y}). They count as no change today."),
+                     f"{oldest:%d %b %Y}). Counted as no change on the day."),
         })
 
     # Which sources answered. After the close they all give the same settled price, so there is
     # nothing to say; while the market trades, an end-of-day price among live ones matters.
     if 'PRICE SOURCE' in df.columns and _nse_open():
         mix = df['PRICE SOURCE'].value_counts().to_dict()
-        if set(mix) - {"yahoo:quote", ""}:
-            names = {"yahoo:quote": "Yahoo live", "yahoo:history": "Yahoo daily", "": "none"}
-            summary = ", ".join(f"{names.get(k, k.replace(':', ' ').upper())} ({v})" for k, v in mix.items())
+        slow = {k: v for k, v in mix.items() if k and k != "yahoo:quote" and not k.endswith(":live")}
+        if slow:                     # an exchange's own live quote is live: it was called not live too
+            summary = ", ".join(f"{_source_name(k)} ({v})" for k, v in slow.items())
             notices.append({
                 "kind": "info",
                 "title": "Not all prices are live",
-                "body": (f"Sources that answered: {_html.escape(summary)}. Today's change is still measured "
-                         f"from one previous close, the exchange's."),
+                "body": (f"{sum(slow.values())} of {_count(len(df))} could not be quoted live and "
+                         f"{'takes its' if sum(slow.values()) == 1 else 'take their'} price from a daily file, which can "
+                         f"be behind the market: {_html.escape(summary)}."),
             })
     return notices
 
@@ -1455,14 +1477,14 @@ def main() -> None:
 
         st.markdown('<div class="sidebar-title">Session</div>', unsafe_allow_html=True)
         if st.button("Refresh Prices", width="stretch",
-                     help="Clear cached quotes and re-walk the source hierarchy"):
+                     help="Fetches every price and the price history again, and reads the portfolio file again."):
             st.cache_data.clear()
             # Re-arm the progress cards: the next run is a real (slow) cache
             # miss, so show loading feedback for both surfaces.
             st.session_state.pop('_swing_epoch', None)
             st.session_state.pop('_swing_an_key', None)
             usage.event("session", "reset", by="Refresh Prices")
-            st.toast("Price cache cleared")
+            st.toast("Fetching prices again")
             st.rerun()
 
         anchor_date = _anchor_control() if page_name == "analytics" else None
@@ -1475,12 +1497,11 @@ def main() -> None:
     if df is None:
         render_empty_state(
             "No portfolio file found",
-            "Swing reads its holdings from <strong>Summary Report.xlsx</strong> "
-            "in the application folder. The file must carry ASSET NAME, SYMBOL, "
-            "QUANTITY and AVERAGE PRICE — prices are resolved live and are not "
-            "part of it.",
-            eyebrow="Cold start",
-            action_label="Add Summary Report.xlsx, then use Refresh Prices",
+            "Swing reads what you hold from <strong>Summary Report.xlsx</strong>, in the same folder as the "
+            "app. It needs four columns: ASSET NAME, SYMBOL, QUANTITY and AVERAGE PRICE. Swing fetches the "
+            "prices itself.",
+            eyebrow="Nothing to show yet",
+            action_label="Add Summary Report.xlsx, then press Refresh Prices",
         )
         _render_footer()
         usage.page("Start", _t0, failed="no portfolio file")
@@ -1491,12 +1512,10 @@ def main() -> None:
     if missing_cols:
         render_empty_state(
             "Portfolio file is missing columns",
-            f"<strong>Summary Report.xlsx</strong> must carry "
-            f"{', '.join(required_columns)}. Not found: "
-            f"<strong>{', '.join(missing_cols)}</strong>. "
-            f"CURRENT PRICE is resolved live and is not required in the file.",
-            eyebrow="Cold start",
-            action_label="Add the columns, then use Refresh Prices",
+            f"<strong>Summary Report.xlsx</strong> has no column named <strong>{', '.join(missing_cols)}</strong>. "
+            f"It needs four: {', '.join(required_columns)}. Swing fetches the prices itself.",
+            eyebrow="Nothing to show yet",
+            action_label="Add what is missing, then press Refresh Prices",
         )
         _render_footer()
         usage.page("Start", _t0, failed="columns missing from the portfolio file")
@@ -1508,8 +1527,8 @@ def main() -> None:
             "No holdings in the portfolio file",
             "Every row of <strong>Summary Report.xlsx</strong> was left out: a holding needs a "
             "symbol, a quantity above zero and an average price.",
-            eyebrow="Cold start",
-            action_label="Fill in the rows, then use Refresh Prices",
+            eyebrow="Nothing to show yet",
+            action_label="Fill in the rows, then press Refresh Prices",
         )
         _render_footer()
         usage.page("Start", _t0, failed="no holdings in the portfolio file")
@@ -1528,8 +1547,7 @@ def main() -> None:
     df, metrics = calculate_metrics(df, progress=_dash_progress)
 
     if _show_prog:
-        progress_bar(progress_slot, 100, "Portfolio Ready",
-                     f"{len(df)} holdings")
+        progress_bar(progress_slot, 100, "Ready", _count(len(df)))
         progress_slot.empty()
         st.session_state['_swing_epoch'] = epoch
 
@@ -1591,19 +1609,19 @@ def main() -> None:
                  subtext=f"Invested {format_currency(metrics['Total Invested'])}" if _priced else "At cost · no quotes",
                  color_class="neutral", icon="briefcase"),
             # With no quote at all the book stands at cost, and a gain of nil would be an invention.
-            dict(label="Absolute Gain", value=_signed_rupees(_gain) if _priced else "—",
-                 subtext="Since inception", icon="trending",
+            dict(label="Total Gain", value=_signed_rupees(_gain) if _priced else "—",
+                 subtext="Since purchase", icon="trending",
                  color_class=_by_sign(_gain) if _priced else "neutral"),
             dict(label="Total Return", value=_stat(_ret, "+.2f", "%") if _priced else "—",
-                 subtext="Against cost basis", icon="target",
+                 subtext="On cost, since purchase", icon="target",
                  color_class=_by_sign(_ret) if _priced else "neutral"),
-            dict(label="Today", value=_stat(_today, "+.2f", "%") if _priced else "—",
+            dict(label=metrics['Day'], value=_stat(_today, "+.2f", "%") if _priced else "—",
                  subtext=_signed_rupees(_today_chg) if _priced else "No quotes",
                  icon="activity",
                  color_class=_by_sign(_today) if _priced else "neutral"),
             dict(label="Concentration", value=f"{metrics['Top 5 Concentration']:.1f}%",
-                 subtext="Top 5 holdings", icon="layers",
-                 color_class="warning" if metrics['Top 5 Concentration'] > 50 else "neutral"),
+                 subtext="In the 5 largest", icon="layers",
+                 color_class="warning" if metrics['Top 5 Concentration'] > TOP5_HEAVY else "neutral"),
         ], max_cols=5, key="kpi-portfolio")
 
     def _safe_render(name: str, render_fn) -> None:
@@ -1618,10 +1636,11 @@ def main() -> None:
         except Exception as exc:   # noqa: BLE001 — a page must not kill the app
             usage.broken(name, exc)
             render_empty_state(
-                f"{name} could not be rendered",
-                f"<strong>{type(exc).__name__}</strong>: {_html.escape(str(exc))}",
+                f"{name} could not be drawn",
+                "The portfolio's value above still stands, and so do the other pages. What went wrong is in the "
+                "app's log.",
                 eyebrow="Page error",
-                action_label="Try Refresh Prices, or switch view",
+                action_label="Press Refresh Prices, or open another page",
             )
 
     def _page_dashboard() -> None:
@@ -1635,12 +1654,25 @@ def main() -> None:
 
     def _page_position() -> None:
         _shell()
-        _safe_render("Position", lambda: _render_position(df, progress_slot=progress_slot))
+        _safe_render("Position", lambda: _render_position(df, metrics, progress_slot=progress_slot))
 
     with usage.drawing(page_name.title()):
         page.run()
         _save_view(page_name)
         _render_footer()
+
+
+#: The share of the book in its five largest holdings past which the figure is amber, on every page that shows it.
+TOP5_HEAVY = 50
+
+
+def _measured(df: pd.DataFrame) -> pd.Series:
+    """The holdings whose move in the session is known; the rest stand at nil, which is not the same as not moving."""
+    known = pd.Series(True, index=df.index)
+    for col in ('FETCHED PRICE', 'PREV CLOSE'):
+        if col in df:
+            known &= df[col].notna()
+    return known & ~df['SETTLED'].astype(bool) if 'SETTLED' in df else known
 
 
 def _signed_rupees(value: float) -> str:
@@ -1663,13 +1695,21 @@ def _count(n: int, noun: str = "holding") -> str:
 
 def today_read(df: pd.DataFrame) -> str:
     """The session in a sentence or two: how many rose and fell, and which holding mattered most."""
-    change = df.groupby('SYMBOL', sort=False)['TODAY CHANGE'].sum()
+    known = _measured(df)
+    change = df[known].groupby('SYMBOL', sort=False)['TODAY CHANGE'].sum()
+    unknown = df.loc[~known, 'SYMBOL'].nunique()
+    if change.empty:
+        return "No holding has a price from this session to measure."
+    # Said of them that they "did not move", which nobody had measured.
+    rest = f" {_count(unknown)} had no price to measure." if unknown else ""
     up, down = int((change >= 0.005).sum()), int((change <= -0.005).sum())
     if not up and not down:
-        return "No holding has moved in this session."
+        return "No holding has moved in this session." + rest
     still = len(change) - up - down
     parts = [f"{_count(up)} rose, {down} fell and {still} did not move." if still
              else f"{_count(up)} rose and {down} fell."]          # it read "and 0 did not move"
+    if rest:
+        parts.append(rest.strip())
     if down:
         parts.append(f"<strong>{_html.escape(change.idxmin())}</strong> cost the most, "
                      f"{_whole_rupees(change.min())}.")
@@ -1683,7 +1723,7 @@ def _render_today(df: pd.DataFrame, metrics: dict) -> None:
     """What each holding did to the portfolio in the latest session, in rupees."""
     session = metrics['Session']
     when = f"{session:%d %b %Y}" if session else "Latest session"
-    render_section_header("Today", f"{when} · what each holding added to or took from the portfolio",
+    render_section_header(metrics['Day'], f"{when} · what each holding added to or took from the portfolio",
                           icon="activity", accent="cyan")
     render_interpretation_card("In short", today_read(df))
     moves = (df.assign(BASE=df['CURR. VALUE'] - df['TODAY CHANGE'])
@@ -1726,7 +1766,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         # ── Performance Snapshot ────────────────────────────────────────
         render_section_header(
             "Performance Snapshot",
-            "Aggregate position outcomes, measured against cost basis",
+            "How the holdings have done since purchase, by return on cost",
             icon="activity",
             accent="emerald",
         )
@@ -1737,8 +1777,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         n_losers = len(losers)
         n_total = len(df)
 
-        avg_winner = winners['GAIN %'].mean() if n_winners > 0 else 0
-        avg_loser = losers['GAIN %'].mean() if n_losers > 0 else 0
+        avg_winner, avg_loser = winners['GAIN %'].mean(), losers['GAIN %'].mean()       # of none: a dash, not nil
 
         best_performer = df.loc[df['GAIN %'].idxmax()]
         worst_performer = df.loc[df['GAIN %'].idxmin()]
@@ -1748,36 +1787,37 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
 
         with c2:
             win_rate = (n_winners / n_total * 100) if n_total > 0 else 0
-            cls = 'success' if win_rate > 50 else 'warning' if win_rate > 30 else 'danger'
             render_metric_card(
-                "Win Rate",
+                "In Profit",
                 f"{win_rate:.0f}%",
-                subtext=f"{n_winners}W · {n_losers}L",
-                color_class=cls,
+                subtext=f"{n_winners} up · {n_losers} down",
+                color_class=_more_up(n_winners, n_losers),
+                tooltip="The share of the holdings worth more than they cost. Green when more are up than down, red when "
+                        "more are down.",
             )
 
         with c3:
-            cls = 'success' if avg_winner > 0 else 'neutral' if n_winners == 0 else 'warning'
             render_metric_card(
-                "Avg Winner",
-                f"{avg_winner:+.1f}%",
-                subtext=f"{n_winners} positions",
-                color_class=cls,
+                "Average Gain",
+                _stat(avg_winner, "+.1f", "%"),
+                subtext=f"{_count(n_winners)} in profit",
+                color_class="success" if n_winners else "neutral",
+                tooltip="The average return on cost of the holdings in profit. Each counts the same, whatever its size.",
             )
 
         with c4:
-            cls = 'danger' if avg_loser < 0 else 'neutral' if n_losers == 0 else 'warning'
             render_metric_card(
-                "Avg Loser",
-                f"{avg_loser:.1f}%",
-                subtext=f"{n_losers} positions",
-                color_class=cls,
+                "Average Loss",
+                _stat(avg_loser, ".1f", "%"),
+                subtext=f"{_count(n_losers)} below cost",
+                color_class="danger" if n_losers else "neutral",
+                tooltip="The average return on cost of the holdings below cost. Each counts the same, whatever its size.",
             )
 
         with c5:
             cls = 'success' if best_performer['GAIN %'] > 0 else 'danger' if best_performer['GAIN %'] < 0 else 'neutral'
             render_metric_card(
-                "Best Performer",
+                "Best Holding",
                 f"{best_performer['GAIN %']:+.1f}%",
                 subtext=str(best_performer['SYMBOL']),
                 color_class=cls,
@@ -1786,8 +1826,8 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         with c6:
             cls = 'danger' if worst_performer['GAIN %'] < 0 else 'success' if worst_performer['GAIN %'] > 0 else 'neutral'
             render_metric_card(
-                "Worst Performer",
-                f"{worst_performer['GAIN %']:.1f}%",
+                "Worst Holding",
+                f"{worst_performer['GAIN %']:+.1f}%",
                 subtext=str(worst_performer['SYMBOL']),
                 color_class=cls,
             )
@@ -1818,7 +1858,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 textposition='outside',
                 cliponaxis=False,
                 textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f} pp<extra></extra>",
+                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f} points<extra></extra>",
                 customdata=top_5_gainers[['WT', 'WEIGHTED RETURN %']][::-1].values,
             ))
             _apply_theme(
@@ -1828,7 +1868,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             )
             _pad_for_value_labels(fig_gainers)
             render_chart_panel(fig_gainers, key="top-gainers", title="Best",
-                               context="best 5 by return on cost")
+                               context="highest return on cost · %")
 
         with col_losers:
             top_5_losers = df.nsmallest(5, 'GAIN %')[['SYMBOL', 'GAIN %', 'WT', 'WEIGHTED RETURN %', 'GAIN']]
@@ -1846,7 +1886,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 textposition='outside',
                 cliponaxis=False,
                 textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f} pp<extra></extra>",
+                hovertemplate="<b>%{y}</b><br>Return: %{x:.2f}%<br>Weight: %{customdata[0]:.1f}%<br>Contribution: %{customdata[1]:.2f} points<extra></extra>",
                 customdata=top_5_losers[['WT', 'WEIGHTED RETURN %']].values,
             ))
             _apply_theme(
@@ -1856,12 +1896,12 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             )
             _pad_for_value_labels(fig_losers)
             render_chart_panel(fig_losers, key="top-losers", title="Worst",
-                               context="worst 5 by return on cost")
+                               context="lowest return on cost · %")
 
         # ── Risk-Return Profile ─────────────────────────────────────────
         render_section_header(
-            "Risk-Return Profile",
-            "Return on cost against portfolio weight · a bigger bubble is a bigger position",
+            "Weight and Return",
+            "Whether the large holdings are the ones that paid · a bigger bubble is a larger holding",
             icon="crosshair",
             accent="violet",
         )
@@ -1951,25 +1991,25 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         avg_weight = df['WT'].mean()
         fig_scatter.add_vline(
             x=avg_weight, line_dash="dash", line_color=ink_subtle(), line_width=1,
-            annotation_text=f"Avg Wt: {avg_weight:.1f}%", annotation_position="top",
+            annotation_text=f"Average weight: {avg_weight:.1f}%", annotation_position="top",
         )
 
         _apply_theme(
             fig_scatter, height=CHART_HEIGHT_LG, show_legend=False,
             margin=CHART_MARGIN,
             title="Weight vs Return Matrix",
-            x_title="Portfolio Weight (%)",
-            y_title="Gain/Loss (%)",
+            x_title="Weight in the portfolio (%)",
+            y_title="Return on cost (%)",
         )
         fig_scatter.update_layout(hovermode="closest")   # a holding, named; a shared box headed it with the raw weight
-        render_chart_panel(fig_scatter, key="risk-return", context="PORTFOLIO · weight vs return")
-        render_note("Labels mark the largest positions and the best and worst "
-                    "performers, where there is room. Hover names any point.")
+        render_chart_panel(fig_scatter, key="risk-return", context="PORTFOLIO · weight and return on cost",
+                           footer=("" if len(df) <= 12 else "Names are printed for the largest holdings and the best and "
+                                   "worst, where there is room. ") + "Point at any bubble for its name and figures.")
 
         # ── Return Attribution ──────────────────────────────────────────
         render_section_header(
             "Return Attribution",
-            "Each holding's share of the portfolio return, weighted by cost",
+            "What each holding adds to the portfolio's return on cost, in points",
             icon="bar-chart",
             accent="violet",
         )
@@ -1994,7 +2034,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             textposition='outside',
             cliponaxis=False,
             textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-            hovertemplate="<b>%{y}</b><br>Contribution: %{x:.2f} pp<br>Return: %{customdata[0]:.2f}%<br>Weight: %{customdata[1]:.1f}%<extra></extra>",
+            hovertemplate="<b>%{y}</b><br>Contribution: %{x:.2f} points<br>Return: %{customdata[0]:.2f}%<br>Weight: %{customdata[1]:.1f}%<extra></extra>",
             customdata=contrib_sorted[['GAIN %', 'WT']].values,
         ))
         _apply_theme(
@@ -2006,7 +2046,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         # The values are PERCENTAGE POINTS of the portfolio's return, not
         # rupees — the panel said "₹ contribution" over a "%"-titled axis.
         render_chart_panel(fig_waterfall, key="gain-waterfall",
-                           context="PORTFOLIO · pp of portfolio return")
+                           context="PORTFOLIO · points of return on cost")
 
         # ── Portfolio Composition ───────────────────────────────────────
         render_section_header(
@@ -2023,12 +2063,12 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         _name_treemap(fig_treemap, df)
         _style_treemap(fig_treemap, height=CHART_HEIGHT_LG)
         render_chart_panel(fig_treemap, key="allocation-map",
-                           context="PORTFOLIO · market value · colour = gain %")
+                           context="PORTFOLIO · area = value · colour = return on cost")
 
     with tab2:
         render_section_header(
             "Portfolio Holdings",
-            "Every position, at its latest price from the source hierarchy",
+            "Every holding at its latest price",
             icon="database",
             accent="accent",
         )
@@ -2047,7 +2087,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
 
         render_table_panel(
             holdings, key="holdings",
-            context=f"{len(holdings)} holdings · latest prices",
+            context=_count(len(holdings)),
             meta=f"{metrics['Fetched At']:%d %b %Y · %H:%M} IST",
             chip=(("PARTIAL", "warning") if df['FETCHED PRICE'].isna().any()
                   else ("LIVE", "success") if metrics['Live'] else ("CLOSED", "neutral")),
@@ -2058,12 +2098,13 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             col_precision={'QUANTITY': 0, 'AVERAGE PRICE': 2, 'CURRENT PRICE': 2,
                            'INVESTED': 0, 'CURR. VALUE': 0, 'GAIN': 0,
                            'GAIN %': 2, 'TODAY CHANGE': 0, 'TODAY %': 2, 'WT': 2},
-            col_labels={'CURR. VALUE': 'Value', 'AVERAGE PRICE': 'Avg Cost',
+            col_labels={'CURR. VALUE': 'Value', 'AVERAGE PRICE': 'Average Cost',
                         'CURRENT PRICE': 'Price', 'GAIN %': 'Gain %',
-                        'TODAY CHANGE': 'Today ₹', 'TODAY %': 'Today %', 'WT': 'Weight %'},
+                        'TODAY CHANGE': f"{metrics['Day']} ₹", 'TODAY %': f"{metrics['Day']} %", 'WT': 'Weight %'},
             max_height=560,
-            footer=("Amounts in rupees. Select a heading to sort by it. Gain is against cost basis; "
-                    "Today % is against the previous session's close."),
+            footer=("Amounts in rupees. Select a heading to sort by it. Gain is against what the holding cost; "
+                    f"{metrics['Day']} is against the close of the session before."
+                    + (" A holding with no price is shown at cost." if df['FETCHED PRICE'].isna().any() else "")),
             actions=lambda: st.download_button(
                 "Export Holdings (Excel)", to_excel(df),
                 file_name=f"Swing_portfolio_details_{_now_ist():%Y%m%d}.xlsx",
@@ -2087,70 +2128,78 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                     - 2 * np.sum(cum_weights) / (n_holdings * cum_weights[-1])) if cum_weights[-1] > 0 else 0
 
         avg_weight = weights.mean()
-        div_ratio = 1 / (hhi / 10000) if hhi > 0 else n_holdings
 
         render_section_header(
             "Concentration Metrics",
-            "How much of the portfolio sits in how few names",
+            "How much of the portfolio's value sits in how few holdings",
             icon="layers", accent="cyan",
         )
         c1, c2, c3, c4, c5, c6 = st.columns(6)
 
         with c1:
-            render_metric_card("Holdings", f"{n_holdings}", subtext="Unique positions")
+            render_metric_card("Holdings", f"{n_holdings}", subtext="Rows in the portfolio file")
         with c2:
             top5 = metrics['Top 5 Concentration']
-            render_metric_card("Top 5", f"{top5:.1f}%", subtext="Concentration",
-                               color_class='warning' if top5 > 60 else 'success')
+            render_metric_card("Top 5", f"{top5:.1f}%", subtext="Of the value",
+                               color_class='warning' if top5 > TOP5_HEAVY else 'neutral',
+                               tooltip=f"The five largest holdings' share of the portfolio's value. Amber above {TOP5_HEAVY}%.")
         with c3:
             top10 = df['WT'].nlargest(10).sum()
-            render_metric_card("Top 10", f"{top10:.1f}%", subtext="Concentration",
-                               color_class='warning' if top10 > 80 else 'success')
+            render_metric_card("Top 10", f"{top10:.1f}%", subtext="Of the value",
+                               color_class='warning' if top10 > 80 else 'neutral',
+                               tooltip="The ten largest holdings' share of the portfolio's value. Amber above 80%.")
         with c4:
-            render_metric_card("Effective N", f"{effective_n:.1f}",
-                               subtext="1/HHI equivalent", color_class="info")
+            render_metric_card("Effective Holdings", f"{effective_n:.1f}",
+                               subtext="If all were the same size",
+                               tooltip="A portfolio of this many holdings, all the same size, would be as concentrated as "
+                                       "this one. 10,000 divided by the HHI.")
         with c5:
-            render_metric_card("HHI", f"{hhi:,.0f}", subtext="<1,500 = diverse",
-                               color_class='warning' if hhi > 1500 else 'success')
+            render_metric_card("HHI", f"{hhi:,.0f}", subtext="10,000 = one holding",
+                               color_class='warning' if hhi > 1500 else 'neutral',
+                               tooltip="The Herfindahl index: every weight squared, then added. Large holdings count for "
+                                       "more. Amber above 1,500, which is fewer than seven holdings of the same size.")
         with c6:
-            render_metric_card("Gini Coeff", f"{gini:.2f}",
-                               subtext="0 = equal · 1 = concentrated",
-                               color_class="neutral")
+            render_metric_card("Gini", f"{gini:.2f}", subtext="0 = all the same size",
+                               tooltip="How unequal the weights are. 0 when every holding is the same size; close to 1 when "
+                                       "one of many holds nearly everything.")
 
         render_section_header(
             "Performance Distribution",
-            "How returns are spread across positions, and how weight is spread with them",
+            "How the returns on cost are spread across the holdings, each counted the same",
             icon="bar-chart", accent="emerald",
         )
         c1, c2, c3, c4, c5, c6 = st.columns(6)
 
         profitable = (df['GAIN %'] > 0).sum()
         losing = (df['GAIN %'] < 0).sum()
-        win_rate = profitable / n_holdings * 100 if n_holdings > 0 else 0
 
         with c1:
-            render_metric_card("Winners", f"{profitable}", subtext="Profitable",
-                               color_class="success")
+            render_metric_card("In Profit", f"{profitable}", subtext="Worth more than cost",
+                               color_class="success" if profitable else "neutral")
         with c2:
-            render_metric_card("Losers", f"{losing}", subtext="Underwater",
-                               color_class="danger")
+            render_metric_card("Below Cost", f"{losing}", subtext="Worth less than cost",
+                               color_class="danger" if losing else "neutral")
         with c3:
-            cls = 'success' if win_rate > 60 else 'warning' if win_rate > 40 else 'danger'
-            render_metric_card("Win Rate", f"{win_rate:.0f}%", subtext="Batting avg",
-                               color_class=cls)
+            _q1, _q3 = df['GAIN %'].quantile(0.25), df['GAIN %'].quantile(0.75)
+            render_metric_card("Middle Half", f"{_q1:+.0f} to {_q3:+.0f}%", subtext="Of the returns, sorted",
+                               tooltip="Half of the holdings have a return on cost between these two figures; a quarter are "
+                                       "below and a quarter above.")
         with c4:
             avg_gain = df['GAIN %'].mean()
-            render_metric_card("Avg Return", f"{avg_gain:+.1f}%", subtext="Mean gain",
-                               color_class='success' if avg_gain > 0 else 'danger')
+            render_metric_card("Average Return", _stat(avg_gain, "+.1f", "%"), subtext="Each counted the same",
+                               color_class=_by_sign(avg_gain),
+                               tooltip="The average of the holdings' returns on cost. It differs from Total Return, in "
+                                       "which a holding counts by what it cost.")
         with c5:
             median_gain = df['GAIN %'].median()
-            render_metric_card("Median Return", f"{median_gain:+.1f}%",
-                               subtext="50th percentile",
-                               color_class='success' if median_gain > 0 else 'danger')
+            render_metric_card("Median Return", _stat(median_gain, "+.1f", "%"),
+                               subtext="Half did better",
+                               color_class=_by_sign(median_gain))
         with c6:
             gain_std = df['GAIN %'].std()
-            render_metric_card("Return Dispersion", f"{gain_std:.1f}%",
-                               subtext="Std deviation", color_class="warning")
+            render_metric_card("Return Spread", _stat(gain_std, ".1f", "%"), subtext="Standard deviation",
+                               tooltip="How far the holdings' returns lie from their average. The larger it is, the less the "
+                                       "average says about any one of them.")
 
 
         col_pie, col_lorenz = st.columns(2)
@@ -2164,7 +2213,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             _style_treemap(fig_tree, height=CHART_HEIGHT_MD)
             render_chart_panel(fig_tree, key="allocation-tree",
                                title="Weight Distribution",
-                               context="share of value · colour = gain %")
+                               context="area = weight · colour = return on cost")
 
         with col_lorenz:
             sorted_weights = np.sort(df['WT'].values)[::-1]
@@ -2204,19 +2253,20 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
                 fig_lorenz, height=CHART_HEIGHT_MD, show_legend=True,
                 margin=CHART_MARGIN,
                 title="Lorenz Curve · cumulative %",
-                x_title='# Holdings (ranked)',
-                y_title='Cumulative Weight (%)',
+                x_title='Number of holdings, largest first',
+                y_title='Share of the value (%)',
             )
             fig_lorenz.update_yaxes(range=[0, 105])
             fig_lorenz.update_layout(hovermode="x")
             render_chart_panel(fig_lorenz, key="lorenz",
                                title="Concentration Curve",
-                               context="cumulative weight vs holdings")
+                               context="share held by the largest",
+                               footer="The further the line stands above the dashes, the more the largest holdings hold.")
 
 
         render_section_header(
-            "Return & Concentration Contribution",
-            "What each holding adds to return, beside its share of the HHI (weight squared)",
+            "Return and Concentration by Holding",
+            "What each holding adds to the return on cost, beside what it adds to the concentration (HHI)",
             icon="shield", accent="rose",
         )
 
@@ -2249,7 +2299,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             marker_color=colors_ret,
             name="Return",
             # The holding's name and its figure: the shared hover gave "— · −0.10%" under the bar's own value.
-            customdata=[_stat(x, "+.2f", " pp").replace("-", "\u2212") for x in contrib_df['WEIGHTED RETURN %']],
+            customdata=[_stat(x, "+.2f", " points").replace("-", "\u2212") for x in contrib_df['WEIGHTED RETURN %']],
             hovertemplate="%{y} · return %{customdata}<extra></extra>",
             text=[_stat(x, "+.2f", "") for x in contrib_df['WEIGHTED RETURN %']],
             # OUTSIDE: `auto` drops the value inside the bar and paints it
@@ -2295,7 +2345,7 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
         fig_contrib.update_xaxes(nticks=4, tickangle=0)      # half a chart each: five figures were turned on their side on a phone
 
         render_chart_panel(fig_contrib, key="contribution",
-                               context="PORTFOLIO · return pp · concentration share %")
+                               context="PORTFOLIO · left: points of return · right: % of the HHI")
         
         # Statistics as READOUTS, not markdown bullets. A bullet list is
         # prose; these are figures, and figures belong in the app's
@@ -2307,41 +2357,42 @@ def _render_dashboard(df: pd.DataFrame, metrics: dict) -> None:
             with col_s1:
                 render_sub_header("Weight")
                 render_rail_readout([
-                    ("Mean", f"{df['WT'].mean():.2f}%", ""),
+                    ("Average", f"{df['WT'].mean():.2f}%", ""),
                     ("Median", f"{df['WT'].median():.2f}%", ""),
-                    ("Std", f"{df['WT'].std():.2f}%", ""),
-                    ("Max", f"{df['WT'].max():.2f}%", "accent"),
-                    ("Min", f"{df['WT'].min():.2f}%", ""),
+                    ("Standard Deviation", _stat(df['WT'].std(), ".2f", "%"), ""),
+                    ("Largest", f"{df['WT'].max():.2f}%", ""),
+                    ("Smallest", f"{df['WT'].min():.2f}%", ""),
                 ])
             with col_s2:
-                render_sub_header("Return")
+                render_sub_header("Return on Cost")
                 _gp = df['GAIN %']
                 render_rail_readout([
-                    ("Mean", f"{_gp.mean():.2f}%", "long" if _gp.mean() >= 0 else "short"),
-                    ("Median", f"{_gp.median():.2f}%", "long" if _gp.median() >= 0 else "short"),
-                    ("Std", f"{_gp.std():.2f}%", ""),
-                    ("Max", f"{_gp.max():.2f}%", "long"),
-                    ("Min", f"{_gp.min():.2f}%", "short"),
+                    ("Average", _stat(_gp.mean(), "+.2f", "%"), _tint(_gp.mean())),
+                    ("Median", _stat(_gp.median(), "+.2f", "%"), _tint(_gp.median())),
+                    ("Standard Deviation", _stat(_gp.std(), ".2f", "%"), ""),
+                    ("Highest", _stat(_gp.max(), "+.2f", "%"), _tint(_gp.max())),
+                    ("Lowest", _stat(_gp.min(), "+.2f", "%"), _tint(_gp.min())),
                 ])
             with col_s3:
                 render_sub_header("Concentration")
                 render_rail_readout([
-                    ("Top 1", f"{df['WT'].max():.1f}%", ""),
+                    ("Largest", f"{df['WT'].max():.1f}%", ""),
                     ("Top 3", f"{df['WT'].nlargest(3).sum():.1f}%", ""),
                     ("Top 5", f"{df['WT'].nlargest(5).sum():.1f}%",
-                     "caution" if df['WT'].nlargest(5).sum() > 50 else ""),
+                     "caution" if df['WT'].nlargest(5).sum() > TOP5_HEAVY else ""),
                     ("Top 10", f"{df['WT'].nlargest(10).sum():.1f}%", ""),
-                    ("Bottom 50%", f"{df['WT'].nsmallest(n_holdings//2).sum():.1f}%", ""),
+                    ("Smallest Half", f"{df['WT'].nsmallest(n_holdings//2).sum():.1f}%", ""),
                 ])
             with col_s4:
-                render_sub_header("Diversification")
+                render_sub_header("Spread of Weight")
                 render_rail_readout([
                     ("HHI", f"{hhi:,.0f}", ""),
-                    ("Effective N", f"{effective_n:.1f}", "accent"),
+                    ("Effective Holdings", f"{effective_n:.1f}", ""),
                     ("Gini", f"{gini:.3f}", ""),
-                    ("Div Ratio", f"{div_ratio:.2f}", ""),
-                    ("Entropy", f"{-np.sum(weights * np.log(weights + 1e-10)):.2f}", ""),
+                    ("Entropy", _stat(-np.sum(weights * np.log(weights + 1e-10)), ".2f"), ""),
                 ])
+            render_note(f"Smallest Half: the {n_holdings // 2} smallest holdings together. Entropy is 0 for a single holding "
+                        f"and {np.log(n_holdings):.2f} for {n_holdings} of the same size.")
 
 
 # =========================================================================
@@ -2711,12 +2762,22 @@ def attribute_returns(holdings_value: pd.DataFrame, port_returns: pd.Series) -> 
     return linked, weights.reindex(port_returns.index).mean(axis=0) * 100
 
 
-def window_read(m: dict[str, Any], linked: pd.Series, window: str) -> str:
-    """The window in three sentences: against the index, the deepest fall, and what drove it."""
+#: The windows in words.
+WINDOW_WORDS = {"1W": "one week", "1M": "one month", "3M": "three months", "6M": "six months", "YTD": "the year to date",
+                "1Y": "one year", "2Y": "two years", "5Y": "five years", "MAX": "ten years"}
+
+
+def window_read(m: dict[str, Any], linked: pd.Series, window: str, opened: date | None = None) -> str:
+    """The window in three sentences: against the index, the deepest fall, and what drove it.
+
+    ``opened``: the first close there is, where every holding is younger than the window."""
     ret, bench = m['total_return'], m['benchmark_return']
     when = (f"the period since {window.removeprefix('SINCE ').title()}" if window.startswith("SINCE")
-            else {"MAX": "ten years", "YTD": "the year to date"}.get(window, window))
-    text = f"Over {when} the portfolio returned <strong>{_stat(ret, '+.2f', '%')}</strong>"
+            else WINDOW_WORDS.get(window, window))
+    if opened:
+        when = f"the period since {opened:%d %b %Y}, the first price of any holding,"
+    # Not "the portfolio returned": these quantities were not held all that time.
+    text = f"Over {when} today's holdings would have returned <strong>{_stat(ret, '+.2f', '%')}</strong>"
     if pd.notna(bench):
         gap = round(ret, 2) - round(bench, 2)
         text += (f" and the {BENCHMARK_NAME} {_stat(bench, '+.2f', '%')}: " +
@@ -2725,7 +2786,7 @@ def window_read(m: dict[str, Any], linked: pd.Series, window: str) -> str:
     else:
         text += "."
     if m['max_drawdown'] <= -0.05:
-        text += f" Its deepest fall from a peak was {_stat(m['max_drawdown'], '.1f', '%')}."
+        text += f" The deepest fall from a peak was {_stat(m['max_drawdown'], '.1f', '%')}."
     linked = linked.dropna()
     if len(linked) and linked.min() <= -0.005:
         text += f" <strong>{_html.escape(linked.idxmin())}</strong> cost the most ({linked.min():+.2f} points)"
@@ -2759,13 +2820,14 @@ def _load_history(symbols: list[str], start: date, progress_slot) -> tuple[pd.Da
     return data
 
 
-def _render_position(df: pd.DataFrame, progress_slot=None) -> None:
+def _render_position(df: pd.DataFrame, metrics: dict, progress_slot=None) -> None:
     """One holding: what it is worth, and its price against what was paid."""
     # A share held in two rows is one position.
     held = df.groupby('SYMBOL', sort=False).agg(
         {'ASSET NAME': 'first', 'QUANTITY': 'sum', 'INVESTED': 'sum', 'CURR. VALUE': 'sum', 'GAIN': 'sum',
          'CURRENT PRICE': 'first', 'FETCHED PRICE': 'first', 'TODAY CHANGE': 'sum', 'TODAY %': 'first',
-         'WT': 'sum'}).sort_values('CURR. VALUE', ascending=False)
+         'WT': 'sum', 'PREV CLOSE': 'first', 'SETTLED': 'max', 'PRICE ASOF': 'first'}
+    ).sort_values('CURR. VALUE', ascending=False)
     symbols = list(held.index)
     render_section_header("Position", "One holding against what you paid for it",
                           icon="crosshair", accent="cyan")
@@ -2774,7 +2836,8 @@ def _render_position(df: pd.DataFrame, progress_slot=None) -> None:
         st.session_state["position"] = symbols[0]
     st.session_state.setdefault("position_picker", st.session_state["position"])
     symbol = st.selectbox("Holding", symbols, key="position_picker",
-                          format_func=lambda s: f"{s} · {held.at[s, 'ASSET NAME']}")
+                          format_func=lambda s: f"{s} · {held.at[s, 'ASSET NAME']}",
+                          help="Which holding the page is about. The largest by value comes first.")
     if symbol != st.session_state["position"]:
         st.session_state["position"] = symbol
 
@@ -2782,6 +2845,9 @@ def _render_position(df: pd.DataFrame, progress_slot=None) -> None:
     cost = row['INVESTED'] / row['QUANTITY']
     gain_pct = row['GAIN'] / row['INVESTED'] * 100 if row['INVESTED'] else np.nan
     priced = pd.notna(row['FETCHED PRICE'])
+    moved = priced and pd.notna(row['PREV CLOSE']) and not row['SETTLED']      # else there is no move to show
+    unmoved = ("No quote" if not priced else f"Last priced {row['PRICE ASOF']:%d %b}" if row['SETTLED']
+               else "No close before it")
 
     render_kpi_strip([
         dict(label="Value", value=format_currency(row['CURR. VALUE']), icon="briefcase",
@@ -2793,9 +2859,9 @@ def _render_position(df: pd.DataFrame, progress_slot=None) -> None:
         dict(label="Gain", value=_signed_rupees(row['GAIN']) if priced else "—", icon="trending",
              color_class=_by_sign(row['GAIN']) if priced else "neutral",
              subtext=f"{_stat(gain_pct, '+.2f', '%')} on cost" if priced else "No quote"),
-        dict(label="Today", value=_stat(row['TODAY %'], "+.2f", "%") if priced else "—", icon="activity",
-             color_class=_by_sign(row['TODAY %']) if priced else "neutral",
-             subtext=_signed_rupees(row['TODAY CHANGE']) if priced else "No quote"),
+        dict(label=metrics['Day'], value=_stat(row['TODAY %'], "+.2f", "%") if moved else "—", icon="activity",
+             color_class=_by_sign(row['TODAY %']) if moved else "neutral",
+             subtext=_signed_rupees(row['TODAY CHANGE']) if moved else unmoved),
     ], max_cols=5, key="kpi-position")
 
     window = st.session_state.setdefault("tf_selected", "1Y")
@@ -2805,7 +2871,7 @@ def _render_position(df: pd.DataFrame, progress_slot=None) -> None:
     closes = prices[symbol].dropna() if symbol in prices.columns else pd.Series(dtype=float)
     context = f"{symbol} · {window} · daily close ₹"
     if len(closes) < 2:
-        reason = ("Price history could not be fetched. This is usually a passing fault at the source."
+        reason = ("The price history could not be fetched from Yahoo. This is usually a passing fault: try again in a minute."
                   if prices.empty else f"Yahoo has no price history for {symbol} in this window.")
         with panel("position-price", context=context, window=True):
             st.markdown(f'<div class="panel-state">{_html.escape(reason)}</div>', unsafe_allow_html=True)
@@ -2832,25 +2898,35 @@ def _render_position(df: pd.DataFrame, progress_slot=None) -> None:
     pad = (hi - lo) * 0.08 or hi * 0.05 or 1
     fig.update_yaxes(range=[lo - pad, hi + pad])
     render_chart_panel(fig, key="position-price", window=True,
-                       context=context + (f" · dashed = your cost {format_currency(cost)}" if cost > 0 else ""))
+                       context=context + (f" · dashed = your cost {format_currency(cost)}" if cost > 0 else ""),
+                       footer="Yahoo's daily closes, adjusted for splits but not for dividends or demergers.")
 
     high, low, last = closes.max(), closes.min(), closes.iloc[-1]
     render_kpi_strip([
         dict(label="Window Return", value=_stat((last / closes.iloc[0] - 1) * 100, "+.2f", "%"),
              subtext=f"Since {closes.index[0]:%d %b %Y}", color_class=_by_sign(last - closes.iloc[0])),
         dict(label="Highest Close", value=format_currency(high), subtext=f"{closes.idxmax():%d %b %Y}"),
-        dict(label="Below Highest", value=_stat((last / high - 1) * 100, ".2f", "%"),
-             subtext="Last close against it"),
+        dict(label="From Highest", value=_stat((last / high - 1) * 100, ".2f", "%"),
+             subtext="The last close against it"),
         dict(label="Lowest Close", value=format_currency(low), subtext=f"{closes.idxmin():%d %b %Y}"),
-        dict(label="Above Lowest", value=_stat((last / low - 1) * 100, "+.2f", "%"),
-             subtext="Last close against it"),
+        dict(label="From Lowest", value=_stat((last / low - 1) * 100, "+.2f", "%"),
+             subtext="The last close against it"),
     ], max_cols=5, key="kpi-position-range")
-    render_note("Yahoo's daily closes, adjusted for splits but not for dividends or demergers.")
 
 
 def _stat(value: float, spec: str, unit: str = "") -> str:
     """A statistic as text, or a dash where the window is too short to measure it."""
     return "—" if pd.isna(value) else _zero_unsigned(f"{value:{spec}}{unit}")
+
+
+def _tint(value: float) -> str:
+    """A readout's colour: a gain, a loss, or neither."""
+    return {"success": "long", "danger": "short"}.get(_by_sign(value), "")
+
+
+def _more_up(up: int, down: int) -> str:
+    """Green when more rose than fell, red when more fell."""
+    return "success" if up > down else "danger" if down > up else "neutral"
 
 
 def _tone(value: float, tone: str) -> str:
@@ -2907,10 +2983,9 @@ def render_analysis_mode(
     if portfolio_prices.empty:
         render_empty_state(
             "No price history available",
-            "The benchmark and holdings history could not be retrieved for this "
-            "window. This is usually a transient upstream outage rather than a "
-            "problem with the portfolio file.",
-            eyebrow="Analytics unavailable",
+            "Yahoo did not send the price history of the NIFTY 50 and the holdings. This is usually a passing fault: "
+            "try again in a minute.",
+            eyebrow="Nothing to measure",
         )
         _retry_button("retry-history")
         return
@@ -2943,11 +3018,10 @@ def render_analysis_mode(
     if anchor is None or len(port_returns) < 2:
         render_empty_state(
             "Not enough overlapping history",
-            "This window holds fewer than two daily returns for any holding, so "
-            "there is nothing to measure.",
-            eyebrow="Analytics unavailable",
-            action_label=("Pick an earlier anchor date in the rail" if anchor_date else
-                          "Widen the window, or check the holdings' listing dates"),
+            "The holdings have fewer than two daily returns in this window, so there is nothing to measure.",
+            eyebrow="Nothing to measure",
+            action_label=("Pick an earlier first day in the sidebar" if anchor_date else "Pick a longer window on the Position page, "
+                          "or a first day in the sidebar"),
         )
         return
     base = float(row_sum.loc[anchor])
@@ -2985,7 +3059,9 @@ def render_analysis_mode(
     # Compute metrics
     m = compute_metrics(port_returns, bench_returns)
     linked, avg_weight = attribute_returns(holdings_value, port_returns)
-    render_interpretation_card("In short", window_read(m, linked, selected_tf))
+    first = portfolio_prices.index[0]
+    late_start = anchor.date() if anchor > first else None
+    render_interpretation_card("In short", window_read(m, linked, selected_tf, late_start))
     
     # =========================================================================
     # MAIN COMPARISON CHART
@@ -3006,7 +3082,8 @@ def render_analysis_mode(
     ))
 
     if not benchmark_prices.empty and BENCHMARK_NAME in benchmark_prices.columns:
-        bench_series = benchmark_prices[BENCHMARK_NAME].dropna()
+        # From the portfolio's own first close: started earlier, its line and its card gave two returns.
+        bench_series = benchmark_prices[BENCHMARK_NAME].dropna().loc[anchor:]
         if len(bench_series) > 0:
             bench_norm = (bench_series / bench_series.iloc[0]) * 100
             bench_ret = ((bench_series.iloc[-1] / bench_series.iloc[0]) - 1) * 100
@@ -3028,117 +3105,141 @@ def render_analysis_mode(
     fig.update_xaxes(rangeslider=dict(visible=False), rangeselector=dict(visible=False))
 
     render_chart_panel(fig, key="portfolio-vs-benchmark",
-                       context=_ctx("indexed to 100"), window=not anchor_date)
-    render_note("How the current portfolio would have done, not your account's record: past trades and "
-                "dividends are not in it.")
+                       context=_ctx("both start at 100"), window=not anchor_date,
+                       footer="What today's holdings would have done, not your account's record: past trades and "
+                              "dividends are not in it.")
 
     # ── Returns & Risk-Adjusted Performance ─────────────────────────────────
     render_section_header(
         "Returns & Risk-\u2060Adjusted Performance",   # the joiner keeps the hyphenated word on one line
-        "What the window returned, and what it cost in risk to earn it",
+        "What the window returned, and how much it moved about on the way",
         icon="zap", accent="emerald",
     )
     c1, c2, c3, c4, c5, c6 = st.columns(6)
 
     with c1:
         val = m['total_return']
-        _cagr_note = f"CAGR: {m['cagr']:+.1f}%" if m['annualised'] else "Not annualised · under a year"
+        _cagr_note = f"{_stat(m['cagr'], '+.1f', '%')} a year" if m['annualised'] else "Under a year"
         render_metric_card("Period Return", _stat(val, "+.2f", "%"),
                            subtext=_cagr_note,
-                           color_class=_tone(val, 'success' if val >= 0 else 'danger'))
+                           color_class=_tone(val, _by_sign(val)),
+                           tooltip="What today's holdings would have returned over the window. Under a year no yearly rate is given: "
+                                   "it would be a forecast.")
     with c2:
         alpha = m['alpha']
         cls = 'success' if alpha > 0 else 'danger' if alpha < 0 else 'neutral'
-        render_metric_card("Alpha", _stat(alpha, "+.2f", "%"), subtext="Over CAPM · annualised" if m['annualised'] else "Over CAPM · this period",
-                           color_class=_tone(alpha, cls))
+        render_metric_card("Alpha", _stat(alpha, "+.2f", "%"), subtext="Beyond beta · a year" if m['annualised'] else "Beyond beta · this window",
+                           color_class=_tone(alpha, cls),
+                           tooltip=f"The return beyond what the portfolio's beta to the {BENCHMARK_NAME} and a {RF_RATE:.1%} "
+                                   "safe rate would have given (CAPM).")
     with c3:
         sharpe = m['sharpe']
         cls = 'success' if sharpe > 1 else 'warning' if sharpe > 0.5 else 'danger'
-        render_metric_card("Sharpe", _stat(sharpe, ".2f"), subtext=f"Rf = {RF_RATE:.1%}",
-                           color_class=_tone(sharpe, cls))
+        render_metric_card("Sharpe", _stat(sharpe, ".2f"), subtext="Return for its ups and downs",
+                           color_class=_tone(sharpe, cls),
+                           tooltip=f"The return above a {RF_RATE:.1%} safe rate, divided by how much the days varied; yearly. Green "
+                                   f"above 1, amber above 0.5. Needs {MIN_RATIO_DAYS} days.")
     with c4:
         sortino = m['sortino']
         cls = 'success' if sortino > 1.5 else 'warning' if sortino > 0.5 else 'danger'
-        render_metric_card("Sortino", _stat(sortino, ".2f"), subtext="Downside risk",
-                           color_class=_tone(sortino, cls))
+        render_metric_card("Sortino", _stat(sortino, ".2f"), subtext="Return for its bad days",
+                           color_class=_tone(sortino, cls),
+                           tooltip=f"As the Sharpe ratio, but counting only the days below the safe rate. Green above 1.5, amber "
+                                   f"above 0.5. Needs {MIN_RATIO_DAYS} days.")
     with c5:
         calmar = m['calmar']
         cls = 'success' if calmar > 1 else 'warning' if calmar > 0.5 else 'danger'
-        render_metric_card("Calmar", _stat(calmar, ".2f"), subtext="Return / MaxDD" if m['annualised'] else "Needs a year",
-                           color_class=_tone(calmar, cls))
+        render_metric_card("Calmar", _stat(calmar, ".2f"), subtext="Return for its deepest fall" if m['annualised'] else "Needs a year",
+                           color_class=_tone(calmar, cls),
+                           tooltip="The yearly return divided by the deepest fall. Green above 1, amber above 0.5.")
     with c6:
         ir = m['info_ratio']
         cls = 'success' if ir > 0.5 else 'warning' if ir > 0 else 'danger'
-        render_metric_card("Info Ratio", _stat(ir, ".2f"), subtext="Active return / TE" if m['annualised'] else "Needs a year",
-                           color_class=_tone(ir, cls))
+        render_metric_card("Information Ratio", _stat(ir, ".2f"),
+                           subtext="Lead over its straying" if m['annualised'] else "Needs a year",
+                           color_class=_tone(ir, cls),
+                           tooltip=f"The yearly return above the {BENCHMARK_NAME}'s, divided by the tracking error. Green above "
+                                   "0.5, amber above 0.")
 
     # ── Risk Metrics ────────────────────────────────────────────────────────
     render_section_header(
         "Risk Metrics",
-        "Dispersion, drawdown and tail loss over the selected window",
+        "How much the days varied, how far it fell, and how bad a bad day was",
         icon="shield", accent="rose",
     )
     c1, c2, c3, c4, c5, c6 = st.columns(6)
 
     with c1:
         vol = m['volatility']
-        render_metric_card("Volatility", _stat(vol, ".1f", "%"), subtext="Annualized",
-                           color_class=_tone(vol, "warning"))
+        render_metric_card("Volatility", _stat(vol, ".1f", "%"), subtext="At a yearly rate",
+                           tooltip="How much the daily returns varied (their standard deviation), as a yearly figure whatever the "
+                                   "window.")
     with c2:
         mdd = m['max_drawdown']
-        cls = 'danger' if mdd < -20 else 'warning' if mdd < -10 else 'success'
-        render_metric_card("Max Drawdown", _stat(mdd, ".1f", "%"), subtext="Peak to trough",
-                           color_class=_tone(mdd, cls))
+        cls = 'danger' if mdd < -20 else 'warning' if mdd < -10 else 'neutral'
+        render_metric_card("Deepest Fall", _stat(mdd, ".1f", "%"), subtext="From a peak",
+                           color_class=_tone(mdd, cls),
+                           tooltip="The largest fall from the highest value so far (the maximum drawdown). Amber past 10%, red "
+                                   "past 20%.")
     with c3:
         var95 = m['var_95']
-        render_metric_card("VaR (95%)", _stat(var95, ".2f", "%"), subtext="Daily at risk",
-                           color_class=_tone(var95, "danger"))
+        render_metric_card("VaR (95%)", _stat(var95, ".2f", "%"), subtext="1 day in 20 was worse",
+                           tooltip="Value at risk: the daily return that only the worst 5% of the window's days fell below. Read "
+                                   "from the days themselves, not from a model.")
     with c4:
         cvar = m['cvar_95']
-        render_metric_card("CVaR (95%)", _stat(cvar, ".2f", "%"), subtext="Expected shortfall",
-                           color_class=_tone(cvar, "danger"))
+        render_metric_card("CVaR (95%)", _stat(cvar, ".2f", "%"), subtext="The average of those days",
+                           tooltip="The average return of the worst 5% of the window's days (the expected shortfall).")
     with c5:
         beta = m['beta']
-        cls = 'warning' if beta > 1.2 else 'info' if beta < 0.8 else 'neutral'
-        render_metric_card("Beta", _stat(beta, ".2f"), subtext="Market sensitivity",
-                           color_class=_tone(beta, cls))
+        cls = 'warning' if beta > 1.2 else 'neutral'
+        render_metric_card("Beta", _stat(beta, ".2f"), subtext="1 = moves as the index",
+                           color_class=_tone(beta, cls),
+                           tooltip=f"How far the portfolio tended to move on a day the {BENCHMARK_NAME} moved 1%. Amber above 1.2.")
     with c6:
         te = m['tracking_error']
-        render_metric_card("Tracking Error", _stat(te, ".1f", "%"), subtext="vs Benchmark",
-                           color_class=_tone(te, "info"))
+        render_metric_card("Tracking Error", _stat(te, ".1f", "%"), subtext="At a yearly rate",
+                           tooltip=f"How much the daily returns strayed from the {BENCHMARK_NAME}'s, as a yearly figure. 0 would "
+                                   "follow it exactly.")
 
     # ── Benchmark Comparison ────────────────────────────────────────────────
     render_section_header(
-        "Benchmark Comparison",
-        "The portfolio against NIFTY 50 · beta, capture and tracking error",
+        "Beside the Index",
+        f"The same days, beside the {BENCHMARK_NAME}",
         icon="compass", accent="cyan",
     )
     c1, c2, c3, c4, c5, c6 = st.columns(6)
 
     with c1:
         bench_ret = m['benchmark_return']
-        render_metric_card("Benchmark", _stat(bench_ret, "+.1f", "%"), subtext=BENCHMARK_NAME,
-                           color_class=_tone(bench_ret, 'success' if bench_ret >= 0 else 'danger'))
+        render_metric_card(BENCHMARK_NAME, _stat(bench_ret, "+.2f", "%"), subtext="Without dividends",
+                           color_class=_tone(bench_ret, _by_sign(bench_ret)))
     with c2:
-        excess = m['total_return'] - m['benchmark_return']
-        render_metric_card("Excess Return", _stat(excess, "+.1f", "%"), subtext="vs Benchmark",
-                           color_class=_tone(excess, 'success' if excess > 0 else 'danger'))
+        excess = round(m['total_return'], 2) - round(m['benchmark_return'], 2)       # as the sentence above has it
+        render_metric_card("Lead", _stat(excess, "+.2f"), subtext="Points over the index",
+                           color_class=_tone(excess, _by_sign(excess)))
     with c3:
         up_cap = m['up_capture']
-        render_metric_card("Up Capture", _stat(up_cap, ".0f", "%"), subtext="Bull market",
-                           color_class=_tone(up_cap, 'success' if up_cap > 100 else 'warning'))
+        render_metric_card("Up Capture", _stat(up_cap, ".0f", "%"), subtext="Days the index rose",
+                           color_class=_tone(up_cap, 'success' if up_cap > 100 else 'warning'),
+                           tooltip=f"The portfolio's average day as a share of the {BENCHMARK_NAME}'s, on the days it rose. Green "
+                                   "above 100%: it rose more.")
     with c4:
         down_cap = m['down_capture']
-        render_metric_card("Down Capture", _stat(down_cap, ".0f", "%"), subtext="Bear market",
-                           color_class=_tone(down_cap, 'success' if down_cap < 100 else 'warning'))
+        render_metric_card("Down Capture", _stat(down_cap, ".0f", "%"), subtext="Days the index fell",
+                           color_class=_tone(down_cap, 'success' if down_cap < 100 else 'warning'),
+                           tooltip=f"The portfolio's average day as a share of the {BENCHMARK_NAME}'s, on the days it fell. Green "
+                                   "below 100%: it fell less.")
     with c5:
         r2 = m['r_squared']
-        render_metric_card("R-Squared", _stat(r2, ".2f"), subtext="Explained variance",
-                           color_class=_tone(r2, "info"))
+        render_metric_card("R-Squared", _stat(r2, ".2f"), subtext="Explained by the index",
+                           tooltip="The share of the portfolio's daily ups and downs that goes with the index's: 1 = all of it, "
+                                   "0 = none.")
     with c6:
         corr = m['correlation']
-        render_metric_card("Correlation", _stat(corr, ".2f"), subtext="vs Benchmark",
-                           color_class=_tone(corr, "info"))
+        render_metric_card("Correlation", _stat(corr, ".2f"), subtext="Day by day",
+                           tooltip="How closely the two move together from day to day: 1 = always the same way, 0 = no link, "
+                                   "\u22121 = opposite ways.")
     
     # =========================================================================
     # DRAWDOWN & DISTRIBUTION CHARTS
@@ -3149,8 +3250,8 @@ def render_analysis_mode(
 
     with col_dd:
         render_section_header(
-            "Drawdown Analysis",
-            "Decline from each running peak, and how long it lasted",
+            "Falls From a Peak",
+            "How far below its highest value so far, and for how long",
             icon="activity", accent="rose",
         )
         dd_series = m['drawdown_series']
@@ -3165,13 +3266,13 @@ def render_analysis_mode(
                 fillcolor=chart_rgba("rose", 0.25),
                 # Under the unified hover the header already carries the date; the line, the value.
                 customdata=[_zero_unsigned(f"{v:.2f}%".replace("-", "\u2212")) for v in dd_series.values],
-                hovertemplate='Drawdown: %{customdata}<extra></extra>',
+                hovertemplate='From peak: %{customdata}<extra></extra>',
             ))
             fig_dd.add_hline(
                 y=m['max_drawdown'],
                 line_dash="dash",
                 line_color=chart_color("accent"),
-                annotation_text=f"Max: {m['max_drawdown']:.1f}%",
+                annotation_text=f"Deepest: {m['max_drawdown']:.1f}%",
                 # Inside the plot, above the line's right end: "right" put
                 # the label past the plot area, where the panel's edge cut it,
                 # and the line is the floor of the range, so not below it.
@@ -3187,7 +3288,7 @@ def render_analysis_mode(
     with col_dist:
         render_section_header(
             "Returns Distribution",
-            "The shape of daily returns · frequency, skew and tails",
+            "How often each size of daily return came up",
             icon="bar-chart", accent="emerald",
         )
         fig_hist = go.Figure()
@@ -3212,7 +3313,7 @@ def render_analysis_mode(
             line_dash="dot",
             # the mean is a reference, not a gain: quiet ink, as the zero line, whatever its sign
             line_color=ink_subtle(),
-            annotation_text=f"μ: {_zero_unsigned(f'{port_returns.mean()*100:.2f}%')}",
+            annotation_text=f"Average: {_zero_unsigned(f'{port_returns.mean()*100:.2f}%')}",
             annotation_position="top",
             # Leans right, VaR's label leans left (VaR always sits left of the
             # mean): centred, the two collided whenever the values were close.
@@ -3240,11 +3341,13 @@ def render_analysis_mode(
             fig_hist, height=CHART_HEIGHT_MD, show_legend=False,
             margin=CHART_MARGIN,
             title="Daily Returns Histogram",
-            x_title='Daily Return (%)',
+            x_title='Daily return (%)',
+            y_title='Days',
         )
         # One bar at a time: a shared hover headed the bar's range with its centre, "−0.455".
         fig_hist.update_layout(hovermode="closest")
-        render_chart_panel(fig_hist, key="return-dist", context=_ctx("daily %"))
+        render_chart_panel(fig_hist, key="return-dist", context=_ctx("daily %"),
+                           footer="VaR: one day in twenty was worse than this.")
     
     # ── Rolling Analytics (dynamic window based on timeframe) ───────────────
     data_length = len(port_returns)
@@ -3255,8 +3358,8 @@ def render_analysis_mode(
         rolling_window = min(63, max(10, data_length // 3))
 
         render_section_header(
-            "Rolling Analytics",
-            f"Metrics recomputed over a moving {rolling_window}-day window",
+            "Rolling Sharpe and Beta",
+            f"Each point is measured over the {rolling_window} sessions that end on it",
             icon="activity",
             accent="violet",
         )
@@ -3291,7 +3394,7 @@ def render_analysis_mode(
                 )
                 fig_rs.update_xaxes(tickformat='%b %Y')
                 render_chart_panel(fig_rs, key="rolling-sharpe", title="Sharpe",
-                                   context=_ctx(f"{rolling_window}d rolling · dots = target 1"))
+                                   context=_ctx(f"{rolling_window} sessions · dots = 1, dashes = 0"))
 
         with col_rb:
             if bench_returns is not None and len(bench_returns) > rolling_window:
@@ -3323,7 +3426,7 @@ def render_analysis_mode(
                         )
                         fig_rb.update_xaxes(tickformat='%b %Y')
                         render_chart_panel(fig_rb, key="rolling-beta", title="Beta",
-                                           context=_ctx(f"{rolling_window}d rolling · dashes = market 1"))
+                                           context=_ctx(f"{rolling_window} sessions · dashes = 1, the index"))
 
     # ── Monthly Returns Heatmap ─────────────────────────────────────────────
     # Calculate monthly returns
@@ -3332,8 +3435,8 @@ def render_analysis_mode(
     # The header goes with its chart: on 1W and 1M it stood over nothing.
     if len(monthly) > 0:
         render_section_header(
-            "Monthly Returns Heatmap",
-            "Month-over-month return by calendar year · a starred year began inside the window",
+            "Monthly Returns",
+            "Each month's return, and the year's at the end of its row",
             icon="grid", accent="emerald",
         )
         # Create a proper month-year structure
@@ -3410,12 +3513,14 @@ def render_analysis_mode(
         fig_heat.update_yaxes(autorange='reversed', type='category', dtick=1,
                               showgrid=False, zeroline=False, tickfont=_tick)
 
-        render_chart_panel(fig_heat, key="monthly-heatmap", context=_ctx("monthly %"))
+        render_chart_panel(fig_heat, key="monthly-heatmap", context=_ctx("monthly %"),
+                           footer=("* The year is counted from the window's first close. " if any(y.endswith("*") for y in year_labels)
+                                   else "") + "The month the window opens in is left out; the latest month is so far.")
 
     # ── Holding Attribution ─────────────────────────────────────────────────
     render_section_header(
         "Holding Attribution",
-        "Each holding's contribution to the window's return · Carino-linked, so they sum to it",
+        "What each holding added to the window's return, in points · together they make the whole of it",
         icon="link", accent="cyan",
     )
 
@@ -3447,7 +3552,7 @@ def render_analysis_mode(
             textposition='outside',
             cliponaxis=False,
             textfont=dict(size=12, color=ink_muted(), family=CHART_FONT),
-            hovertemplate="<b>%{y}</b><br>Return: %{customdata[0]:.1f}%<br>Weight: %{customdata[1]:.1f}%<br>Contribution: %{x:.2f} pp<extra></extra>",
+            hovertemplate="<b>%{y}</b><br>Return: %{customdata[0]:.1f}%<br>Weight: %{customdata[1]:.1f}%<br>Contribution: %{x:.2f} points<extra></extra>",
             customdata=attr_df[['Return', 'Weight']].values,
         ))
         _apply_theme(
@@ -3457,7 +3562,7 @@ def render_analysis_mode(
         fig_attr.update_yaxes(showgrid=False, zeroline=False)
         _pad_for_value_labels(fig_attr, frac=0.6)
         render_chart_panel(fig_attr, key="attribution",
-                           context=_ctx("pp of period return"))
+                           context=_ctx("points of the window's return"))
     
     # =========================================================================
     # STATISTICS TABLE
@@ -3471,29 +3576,28 @@ def render_analysis_mode(
             render_sub_header("Performance")
             _tr, _cg = m['total_return'], m['cagr']
             render_rail_readout([
-                ("Total Return", f"{_tr:+.2f}%", "long" if _tr >= 0 else "short"),
-                ("CAGR" if m['annualised'] else "Annualised",
-                 f"{_cg:+.2f}%", "long" if _cg >= 0 else "short"),
-                ("Best Day", _stat(m['best_day'], "+.2f", "%"), "long"),
-                ("Worst Day", _stat(m['worst_day'], ".2f", "%"), "short"),
-                ("Win Rate", _stat(m['win_rate'], ".1f", "%"), ""),
-                ("Win / Lose", f"{m['win_days']} / {m['lose_days']}", ""),
+                ("Period Return", _stat(_tr, "+.2f", "%"), _tint(_tr)),
+                ("Yearly Rate (CAGR)", _stat(_cg, "+.2f", "%"), _tint(_cg)),       # it read "nan%" under a year
+                ("Best Day", _stat(m['best_day'], "+.2f", "%"), _tint(m['best_day'])),
+                ("Worst Day", _stat(m['worst_day'], "+.2f", "%"), _tint(m['worst_day'])),
+                ("Days Up", _stat(m['win_rate'], ".1f", "%"), ""),
+                ("Up / Down", f"{m['win_days']} / {m['lose_days']}", ""),
                 ("Profit Factor", _stat(m['profit_factor'], ".2f"), ""),
             ])
 
         with col_s2:
             render_sub_header("Risk")
             render_rail_readout([
-                ("Volatility (Ann.)", _stat(m['volatility'], ".2f", "%"), ""),
-                ("Daily Volatility", _stat(m['daily_vol'], ".3f", "%"), ""),
-                ("Max Drawdown", _stat(m['max_drawdown'], ".2f", "%"), "short"),
-                ("VaR 95%", _stat(m['var_95'], ".2f", "%"), "caution"),
-                ("VaR 99%", _stat(m['var_99'], ".2f", "%"), "caution"),
-                ("CVaR 95%", _stat(m['cvar_95'], ".2f", "%"), "short"),
+                ("Volatility, Yearly", _stat(m['volatility'], ".2f", "%"), ""),
+                ("Volatility, Daily", _stat(m['daily_vol'], ".3f", "%"), ""),
+                ("Deepest Fall", _stat(m['max_drawdown'], ".2f", "%"), "short" if m['max_drawdown'] <= -0.005 else ""),
+                ("VaR 95%", _stat(m['var_95'], ".2f", "%"), ""),
+                ("VaR 99%", _stat(m['var_99'], ".2f", "%"), ""),
+                ("CVaR 95%", _stat(m['cvar_95'], ".2f", "%"), ""),
             ])
 
         with col_s3:
-            render_sub_header("Distribution")
+            render_sub_header("Shape and Ratios")
             render_rail_readout([
                 ("Skewness", _stat(m['skewness'], ".3f"), ""),
                 ("Kurtosis", _stat(m['kurtosis'], ".3f"), ""),
@@ -3502,6 +3606,9 @@ def render_analysis_mode(
                 ("Calmar", _stat(m['calmar'], ".2f"), ""),
                 ("Treynor", _stat(m['treynor'], ".3f"), ""),
             ])
+        render_note("Profit Factor: the up days' returns added, divided by the down days'. Skewness: below 0, the large days were "
+                    "mostly falls. Kurtosis: above 0, more extreme days than a bell curve has. Treynor: the yearly return above the "
+                    "safe rate, divided by beta. A dash: this window is too short to measure it.")
 
 
 

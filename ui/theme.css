@@ -3800,3 +3800,13 @@ html, body, .stApp :is(button, a, label, input, summary, [role="button"], [role=
 
 /* Shares of the row, at every width. Streamlit ends a button group with an ::after that takes all the spare room. */
 [class*="st-key-panelrow-"] [data-testid="stButtonGroup"] [role="radiogroup"]::after { display: none !important; }
+
+/* A card can be narrower than its note, and the first card's note, held to its icon, ran 44px off a phone's page and under the
+   sidebar on a desk (Nivesa's cure, for every width). The box around the icon spans its card, so that note starts at the card's
+   left edge. Two to a row, an odd card out is the first, so the left ones are counted from the last. On a wider page
+   the cards in a row depend on their figures and cannot be counted: there the note is centred on its card. */
+.metric-card .metric-tooltip { left: var(--s3); justify-content: flex-end; pointer-events: none; }
+.metric-card .metric-tooltip > svg { pointer-events: auto; box-sizing: content-box; padding: 8px; margin: -8px; }
+@media (max-width: 579.98px) { [data-testid="stColumn"]:nth-last-child(even) .metric-card .metric-tooltip-text { left: 0; right: auto; } }
+@media (min-width: 580px) and (max-width: 760px) { [data-testid="stColumn"]:nth-child(3n+1) .metric-card .metric-tooltip-text { left: 0; right: auto; } }
+@media (min-width: 760.02px) { .metric-card .metric-tooltip-text { left: 50%; right: auto; width: 220px; margin-left: -110px; } }

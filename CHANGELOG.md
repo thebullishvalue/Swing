@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ---
 
+## [v2.8.0] - 2026-12-28
+### Changed
+- **Every label, note and message was read against the code that makes its figure**, and says what the figure is in plain
+  words. Win Rate is In Profit on the Dashboard and Days Up on Analytics: one name had stood for two figures. Risk-Return
+  Profile is Weight and Return, as it shows no risk. Since inception is since purchase.
+- **The figures that need explaining have a note** on their card: what it is, and what turns it green, amber or red.
+- Lines that stood loose under a chart are in the foot of its panel. Start date and Holding have a help note.
+- Analytics opens with what today's holdings *would have* returned. It read as the account's own record.
+- The export has the headings of the page, and says in words where each price came from.
+- A page that cannot be drawn says what still works and what to do. The program's own error goes to the log.
+### Fixed
+- **A holding with no price was said not to have moved.** Such holdings are counted apart, and Position shows a dash for the
+  day's change, not 0.00%.
+- **On a weekend or a holiday, Friday's move was headed Today.** It is headed Last Session.
+- "Not all prices are live" was also said when the NSE or BSE itself had quoted live.
+- The yearly rate in Detailed Statistics read "nan%" for a window under a year. It is a dash.
+- The same concentration was amber in one place and green in another. There is one limit, 50% in the five largest.
+- Where every holding is younger than the window, the index's line and its card gave two returns: the line began earlier.
+- A card's note opens over its own card. The first card's would have run off a phone's page.
+- Colour is left to gains, losses and warnings: Volatility was always amber and Value at Risk always red.
+### Removed
+- Div Ratio, which was Effective N a second time under another measure's name.
+
+---
+
 ## [v2.7.1] - 2026-12-28
 ### Fixed
 - **The log keeps to those who use the app.** Streamlit runs the app by itself every few minutes to see that it works, and
