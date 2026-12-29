@@ -29,7 +29,6 @@ import plotly.graph_objects as go
 import streamlit as st
 import yfinance as yf
 from plotly.subplots import make_subplots
-from streamlit.components.v1 import html as components_html
 
 import boot
 
@@ -47,6 +46,7 @@ for attempt in boot.attempts():
             chart_layout,
             chart_rgba,
             inject_css, one_stays,
+            unseen,
             ink,
             ink_muted,
             text_scale,
@@ -1277,13 +1277,13 @@ def _save_view(page: str) -> None:
     address = json.dumps("?" + urlencode(shown) if shown else "").replace("<", "\\u003c")
     cookie = json.dumps(f"{VIEW_COOKIE}={quote(urlencode(every))}; path=/; max-age=31536000; SameSite=Lax")
     # The marker is the family stylesheet's: it takes a script-only frame out of the layout.
-    components_html(f"""<script>/* sidebar-popover-guard · {page} */(function(){{try{{
+    unseen(f"""<script>/* {page} */(function(){{try{{
         var w = window.parent, l = w.location, at = l.pathname.replace(/\\/+$/, '');
         w.document.cookie = {cookie};
         var here = /\\/(analytics|position)$/.exec(at);
         if ((here ? here[1] : 'dashboard') === '{page}' && l.search !== {address})
             w.history.replaceState(w.history.state, '', l.pathname + {address} + l.hash);
-    }}catch(e){{}}}})();</script>""", height=0)
+    }}catch(e){{}}}})();</script>""")
 
 
 @st.fragment(run_every=60)
@@ -1330,6 +1330,11 @@ def _retry_button(key: str) -> None:
         st.rerun()
 
 
+def _choose_appearance() -> None:
+    """Runs before the page does, so the press draws it once. Stored after the control was read, it was drawn twice."""
+    st.session_state[_THEME_CHOICE] = st.session_state["theme_mode"]
+
+
 def _render_appearance_control() -> None:
     """The theme switch — LAST control in the rail, deliberately.
 
@@ -1343,7 +1348,7 @@ def _render_appearance_control() -> None:
         st.markdown('<div class="sidebar-title">Appearance</div>', unsafe_allow_html=True)
         mode = st.segmented_control(
             "Appearance", list(APPEARANCES), key="theme_mode",
-            on_change=one_stays("theme_mode", theme_choice()), label_visibility="collapsed",
+            on_change=one_stays("theme_mode", theme_choice(), _choose_appearance), label_visibility="collapsed",
             help="Paper is light, for reading and printing. Slate is dark.",
         )
         # Mirror the widget into the DURABLE key and rerun, so the stylesheet
