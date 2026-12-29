@@ -268,6 +268,12 @@ def _nse_open() -> bool:
     return now.weekday() < 5 and (9, 15) <= (now.hour, now.minute) <= (15, 30)
 
 
+def _before_open() -> bool:
+    """Before 9:15 nothing has traded today. From 9:00 the exchange tries out its opening prices, and Yahoo gives some as today's."""
+    now = _now_ist()
+    return (now.hour, now.minute) < (9, 15)
+
+
 def _num(value: Any) -> float:
     """Best-effort float parse; returns NaN for blanks/None/garbage."""
     try:
@@ -335,6 +341,8 @@ def _tier1_yahoo_quote(symbols: list[str]) -> dict[str, Quote]:
         return out
 
     states: set[str] = set()
+    early: list[tuple[str, float]] = []
+    today, untraded = _today_ist(), _before_open()
     for row in results:
         orig = ticker_map.get(row.get("symbol", ""))
         if not orig:
@@ -346,10 +354,18 @@ def _tier1_yahoo_quote(symbols: list[str]) -> dict[str, Quote]:
             # has not traded today, is not a live one.
             stamp = _num(row.get("regularMarketTime"))
             asof = None if pd.isna(stamp) else datetime.fromtimestamp(stamp, IST).date()
-            out[orig] = Quote(last, prev, "yahoo:quote", asof,
-                              row.get("marketState") == "REGULAR")
+            if asof == today and untraded and not pd.isna(prev):
+                early.append((orig, prev))
+            else:
+                out[orig] = Quote(last, prev, "yahoo:quote", asof,
+                                  row.get("marketState") == "REGULAR")
         if row.get("marketState"):
             states.add(str(row["marketState"]))
+    # A price tried out before the open, taken for a session, headed the page "29 Dec · close" and left every other holding without its move.
+    if early:
+        back = today - timedelta(days=3 if today.weekday() == 0 else 1)
+        day = max((q.asof for q in out.values() if q.asof), default=back)
+        out |= {orig: Quote(prev, np.nan, "yahoo:quote", day) for orig, prev in early}
     if states:
         log.detail(f"Market state · {'/'.join(sorted(states))}")
     return out
@@ -382,6 +398,9 @@ def _tier2_yahoo_history(symbols: list[str]) -> dict[str, Quote]:
 
     if isinstance(close, pd.Series):          # single-ticker shape
         close = close.to_frame(name=list(ticker_map)[0])
+
+    if _before_open():          # a bar for today is a price the exchange tried out
+        close = close[[d.date() < _today_ist() for d in close.index]]
 
     for ticker, orig in ticker_map.items():
         if ticker not in close.columns:
@@ -2501,6 +2520,8 @@ def _fetch_history(
         benchmark_close = benchmark_data['Close']
         if isinstance(benchmark_close, pd.DataFrame):
             benchmark_close = benchmark_close.iloc[:, 0]
+        if _before_open():
+            benchmark_close = benchmark_close[[d.date() < _today_ist() for d in benchmark_close.index]]
         benchmark_df = benchmark_close.dropna().to_frame(name=BENCHMARK_NAME)
         
         # Get valid trading dates from NIFTY 50

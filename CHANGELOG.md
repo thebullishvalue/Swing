@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning 2.0.0](https://semver.org/spec/
 
 ---
 
+## [v2.8.1] - 2026-12-29
+### Fixed
+- **Before the market opened, some prices were taken for today's.** From 9:00 to 9:15 the exchange tries out its opening
+  prices, and Yahoo passes some on. One or two such prices were enough to head the page with today's date and "close", and
+  to leave every other holding without its move. Until 9:15 the last close stands, in the charts too.
+
 ## [v2.8.0] - 2026-12-28
 ### Changed
 - **Every label, note and message was read against the code that makes its figure**, and says what the figure is in plain
